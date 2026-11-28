@@ -198,6 +198,13 @@ export function Dialogs(): JSX.Element | null {
           <code>.map</code> file is always yours to take away.
         </p>
         <p class="hint">Its layout, controls and shortcuts follow TrenchBroom, which is the editor it is made to sit next to.</p>
+        <p class="hint">
+          Free software under the GNU GPL, version 3 or later. Source code:{" "}
+          <a href="https://github.com/sleepquit/gullymop" target="_blank" rel="noopener noreferrer">
+            github.com/sleepquit/gullymop
+          </a>
+          . Parts are adapted from TrenchBroom (GPLv3).
+        </p>
       </Dialog>
     );
   }

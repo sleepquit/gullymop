@@ -1,6 +1,7 @@
 {
   "name": "@gullymop/mapcore",
   "version": "0.0.0",
+  "license": "GPL-3.0-or-later",
   "private": true,
   "type": "module",
   "description": "Parse, model and serialize TrenchBroom-compatible .map files (Standard and Valve 220)",

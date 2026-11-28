@@ -73,10 +73,6 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Project
 
-- Choose a license (GPLv3 or AGPL would allow porting TrenchBroom code).
-  Note: the Sweep tool's math (`apps/client/src/sweep.ts`) follows
-  TrenchBroom's SweepToolUtils closely, and TrenchBroom is GPLv3; with a
-  non-GPL license that file should be rewritten from the manual instead.
 - Pick a final name (working titles: Gullymop, "Trenchcoat").
 
 ## Dev notes

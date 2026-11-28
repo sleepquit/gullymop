@@ -341,4 +341,14 @@ pnpm --filter @gullymop/mapcore roundtrip path/to/level.map
 
 ## License
 
-Not chosen yet. (GPLv3 or AGPL would allow reading and porting TrenchBroom code.)
+Gullymop is free software under the GNU General Public License, version 3 or
+(at your option) any later version: see [LICENSE](LICENSE). You can use,
+change, host and sell it; if you give copies of it (or of a changed version)
+to others, they get the source and the same freedoms. That includes the web
+app's code, which every visitor's browser downloads.
+
+Parts follow TrenchBroom (also GPLv3 or later): the Sweep tool's math in
+`apps/client/src/sweep.ts` is adapted from TrenchBroom's `SweepToolUtils`
+(Copyright (C) 2026 Jackson Palmer, Kristian Duske). Dependencies keep their
+own licenses (mostly MIT); the IBM Plex fonts are under the SIL Open Font
+License.

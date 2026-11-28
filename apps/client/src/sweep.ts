@@ -1,4 +1,12 @@
-// Sweep tool math (after TrenchBroom's SweepToolUtils): fills the gap between
+// Sweep tool math, adapted from TrenchBroom's SweepToolUtils
+// (Copyright (C) 2026 Jackson Palmer, Kristian Duske; GPLv3 or later).
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License as published by the Free
+// Software Foundation, either version 3 of the License, or (at your option)
+// any later version. See LICENSE.
+//
+// Fills the gap between
 // selected faces and a moved, turned and scaled copy of them (the destination
 // cap) with a run of brushes, along a straight line, an arc or an S-bend.
 type V3 = [number, number, number];

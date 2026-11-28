@@ -2,6 +2,7 @@
   "name": "gullymop",
   "private": true,
   "version": "0.0.0",
+  "license": "GPL-3.0-or-later",
   "description": "Collaborative, browser-based map editor compatible with TrenchBroom map formats",
   "type": "module",
   "scripts": {
