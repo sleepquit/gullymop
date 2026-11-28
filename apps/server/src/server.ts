@@ -161,7 +161,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       const query = new URL(req.url ?? "/", "http://localhost").searchParams;
       const name = query.get("name");
       if (!validTextureName(name)) {
-        throw new RoomError(400, "Texture names may use letters, digits and _ - . / only (up to 128 characters).");
+        throw new RoomError(400, "Texture names may use letters, digits and _ - . / * + { } # ~ ! $ only (up to 128 characters).");
       }
       const body = await readBody(req, config.maxTextureBytes);
       const ext = sniffImage(body, query.get("ext") === "tga");

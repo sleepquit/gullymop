@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { TGALoader } from "three/addons/loaders/TGALoader.js";
 import type { TextureSize } from "@gullymop/mapcore";
 import { normalizePath, type VFile } from "./vfs";
+import { decodeMiptex, grayPalette, parseWad, type WadTexture } from "./packages";
 
 /**
  * Resolves texture names from a map to GPU textures.
@@ -116,6 +117,60 @@ export class TextureLibrary {
   /** Texture names offered by the local folder, for the texture browser. */
   private names: string[] = [];
 
+  /** Textures inside WAD files, by lowercase name. */
+  private wadIndex = new Map<string, { buf: ArrayBuffer; tex: WadTexture }>();
+  private palette: Uint8Array | null = null;
+
+  /**
+   * Indexes the textures of every WAD among the files (Quake WAD2 and
+   * Half-Life WAD3). Loose image files with the same name win.
+   */
+  async indexWads(entries: VFile[]): Promise<{ wads: number; textures: number; needsPalette: boolean }> {
+    this.wadIndex.clear();
+    this.palette = null;
+    const pal = entries.find((e) => /(^|\/)gfx\/palette\.lmp$/i.test(normalizePath(e.path)));
+    if (pal) {
+      const bytes = new Uint8Array(await pal.file.arrayBuffer());
+      if (bytes.length >= 768) this.palette = bytes.slice(0, 768);
+    }
+    let wads = 0;
+    let needsPalette = false;
+    const names = new Set(this.names);
+    for (const e of entries.filter((x) => /\.wad$/i.test(x.path))) {
+      let buf: ArrayBuffer;
+      try {
+        buf = await e.file.arrayBuffer();
+      } catch {
+        continue;
+      }
+      const list = parseWad(buf);
+      if (!list) continue;
+      wads++;
+      for (const tex of list) {
+        const key = tex.name.toLowerCase();
+        if (!this.wadIndex.has(key)) this.wadIndex.set(key, { buf, tex });
+        names.add(key);
+        if (tex.version === 2 && !this.palette) needsPalette = true;
+      }
+    }
+    this.names = [...names].sort();
+    this.imageCount += this.wadIndex.size;
+    return { wads, textures: this.wadIndex.size, needsPalette };
+  }
+
+  private wadTexture(name: string): LoadedTexture | undefined {
+    const hit = this.wadIndex.get(name.toLowerCase());
+    if (!hit) return undefined;
+    const img = decodeMiptex(hit.buf, hit.tex, hit.tex.version === 2 ? (this.palette ?? grayPalette()) : null);
+    if (!img) return undefined;
+    // Stored bottom-up like other data textures (the UV math expects flipped uploads).
+    const rows = new Uint8Array(img.pixels.length);
+    const stride = img.width * 4;
+    for (let y = 0; y < img.height; y++) rows.set(img.pixels.subarray((img.height - 1 - y) * stride, (img.height - y) * stride), y * stride);
+    const texture = configure(new THREE.DataTexture(rows, img.width, img.height, THREE.RGBAFormat));
+    return { texture, width: img.width, height: img.height, placeholder: false };
+  }
+
   setFiles(entries: VFile[]): void {
     this.disposeAll();
     this.index.clear();
@@ -195,6 +250,22 @@ export class TextureLibrary {
     return this.lookup(name);
   }
 
+  /** Like localFileFor, but a texture from a WAD comes back as a PNG (so it can be uploaded). */
+  async uploadableFileFor(name: string): Promise<File | undefined> {
+    const file = this.lookup(name);
+    if (file) return file;
+    const hit = this.wadIndex.get(name.toLowerCase());
+    if (!hit) return undefined;
+    const img = decodeMiptex(hit.buf, hit.tex, hit.tex.version === 2 ? (this.palette ?? grayPalette()) : null);
+    if (!img) return undefined;
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img.pixels), img.width, img.height), 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    return blob ? new File([blob], `${name.replace(/[^A-Za-z0-9_\-.]/g, "_")}.png`, { type: "image/png" }) : undefined;
+  }
+
   /**
    * Sets the room's uploaded textures. They take priority over the user's own
    * files, so a replacement uploaded by anyone shows up for everyone. Returns
@@ -251,6 +322,13 @@ export class TextureLibrary {
           }
         }
         const file = this.useRealTextures ? this.lookup(name) : undefined;
+        const fromWad = !file && this.useRealTextures ? this.wadTexture(name) : undefined;
+        if (fromWad) {
+          this.cache.set(name, fromWad);
+          this.source.set(name, remote ? wanted : "");
+          found++;
+          return;
+        }
         if (file) {
           try {
             this.cache.set(name, await loadImage(file));

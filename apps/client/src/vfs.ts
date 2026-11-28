@@ -1,3 +1,4 @@
+import { parsePak } from "./packages";
 /**
  * A tiny in-memory file system built from whatever the user picks or drops:
  * individual files or whole folders. Paths are POSIX-style; lookups are
@@ -121,5 +122,27 @@ export async function entriesFromDataTransfer(dt: DataTransfer): Promise<VFile[]
   }
   if (roots.length === 0) return entriesFromFileList(dt.files);
   for (const r of roots) await walk(r, "");
+  return out;
+}
+
+/**
+ * Quake PAK archives become the files inside them (path "pak0.pak/gfx/palette.lmp"),
+ * so their palettes, WADs and textures are found like loose files.
+ */
+export async function expandPaks(entries: VFile[]): Promise<VFile[]> {
+  const out: VFile[] = [];
+  for (const e of entries) {
+    out.push(e);
+    if (!/\.pak$/i.test(e.path)) continue;
+    try {
+      const dir = parsePak(await e.file.arrayBuffer());
+      for (const p of dir ?? []) {
+        const base = p.name.split("/").pop() ?? p.name;
+        out.push({ path: `${e.path}/${p.name}`, file: new File([e.file.slice(p.offset, p.offset + p.length)], base) });
+      }
+    } catch {
+      // Not readable: keep just the archive itself.
+    }
+  }
   return out;
 }

@@ -583,6 +583,12 @@ describe("texture uploads", () => {
     expect((await download(room.id, tk, second.body.hash)).status).toBe(200);
   });
 
+  it("accepts Quake-style texture names", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    for (const name of ["*water0", "+0slip", "{fence"]) expect((await upload(room.id, tk, name, PNG)).status).toBe(200);
+  });
+
   it("refuses images that are too large or damaged", async () => {
     const { room } = await createRoom();
     const tk = await ticket(room.id);

@@ -38,7 +38,7 @@ import { Session, type ChatMessage } from "../session";
 import { isLeakFile, loadLeakFile } from "./leaks";
 import { TextureLibrary } from "../textures";
 import { MapViewer, SELECTION_COLOR } from "../viewer";
-import { VirtualFs, basename, dirname, entriesFromDataTransfer, joinPath, type VFile } from "../vfs";
+import { VirtualFs, basename, dirname, entriesFromDataTransfer, expandPaks, joinPath, type VFile } from "../vfs";
 import { unionBounds } from "../views";
 import * as S from "./store";
 
@@ -67,6 +67,11 @@ async function refreshResources(): Promise<void> {
   S.entityDefs.value = undefined;
   S.fgdClassCount.value = 0;
   textures.setFiles(vfs.entries());
+  const wads = await textures.indexWads(vfs.entries());
+  if (wads.wads > 0) {
+    S.logMessage("info", `Loaded ${wads.textures} textures from ${wads.wads} WAD file${wads.wads === 1 ? "" : "s"}.`);
+    if (wads.needsPalette) S.logMessage("warn", "Quake WADs need gfx/palette.lmp (from the game's pak0.pak or folder) for their colors; showing them in gray.");
+  }
   S.textureVersion.value++;
 
   const cfgPath = vfs.find(/(^|\/)gameconfig\.cfg$/i)[0];
@@ -306,6 +311,7 @@ export async function addEntries(entries: VFile[]): Promise<void> {
   for (const e of leaks) await loadLeakFile(e.file);
   entries = entries.filter((e) => !isLeakFile(e.path));
   if (entries.length === 0) return;
+  entries = await expandPaks(entries);
   const had = new Set(vfs.find(/\.map$/i).map((p) => p.toLowerCase()));
   vfs.add(entries);
   if (!S.session.value) {
@@ -764,7 +770,7 @@ const UPLOAD_EXT = /\.(png|jpe?g|webp|tga)$/i;
 function textureNameFor(file: File): string {
   return file.name
     .replace(UPLOAD_EXT, "")
-    .replace(/[^A-Za-z0-9_\-./]+/g, "_")
+    .replace(/[^A-Za-z0-9_\-./*+{}#~!$]+/g, "_")
     .replace(/^[._/]+|[/]+$/g, "")
     .slice(0, 128);
 }
@@ -814,13 +820,13 @@ export function syncRemoteTextures(): void {
 }
 
 /** Uploads the textures this map uses from the user's own folder. */
-export function shareMyTextures(): void {
+export async function shareMyTextures(): Promise<void> {
   const doc = S.currentDoc.value;
   if (!S.session.value || !doc) return;
   const files: Array<{ file: File; name: string }> = [];
   for (const name of collectTextureNames(doc)) {
     if (textures.hasRemote(name)) continue;
-    const file = textures.localFileFor(name);
+    const file = await textures.uploadableFileFor(name);
     if (file) files.push({ file, name });
   }
   if (files.length === 0) {

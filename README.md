@@ -230,15 +230,17 @@ marker and name in the 2D views; their selections are outlined in their color
 
 The editor reads textures from a local folder (*File › Open Game Folder…*, or drop
 one on the page): PNG, JPEG, WebP and TGA, matched by name anywhere in the
-folder, with `GameConfig.cfg` and `.fgd` files picked up from it too. Missing
-textures show as colored placeholders with their name. `.wad` and `.pak`
-packages are not read yet.
+folder, with `GameConfig.cfg` and `.fgd` files picked up from it too. Quake
+`.wad` (WAD2) and Half-Life `.wad` (WAD3) files are read too, and `.pak`
+archives are opened so the textures, WADs and `gfx/palette.lmp` inside them
+are found (Quake WADs need that palette for their colors). Missing textures
+show as colored placeholders with their name.
 
 In a room, the Room tab's **Room textures → Upload…** adds images for everyone (up to 4 MB
 each, 500 per room, 64 MB total; the file name becomes the texture name).
 *Apply* puts one on the selected brushes. Uploading under an existing name, or
 *Replace*, swaps it for everyone at once. *Share mine* uploads the textures
-your map uses from your own folder. Room textures win over local files.
+your map uses from your own folder (textures from WADs go up as PNG). Room textures win over local files.
 Uploads are stored once per unique file and deleted when no room or checkpoint
 uses them.
 

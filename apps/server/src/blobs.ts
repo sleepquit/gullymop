@@ -94,7 +94,8 @@ export function validTextureName(name: unknown): name is string {
     typeof name === "string" &&
     name.length > 0 &&
     name.length <= 128 &&
-    /^[A-Za-z0-9_\-./]+$/.test(name) &&
+    // Quake and Half-Life names start with * (liquids), + (animations), { (see-through).
+    /^[A-Za-z0-9_\-./*+{}#~!$]+$/.test(name) &&
     !name.includes("..") &&
     !name.includes("//") &&
     !name.startsWith("/") &&

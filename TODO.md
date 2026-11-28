@@ -67,7 +67,7 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Format and compatibility
 
-- `.wad` and `.pak` texture packages.
+- Quake 2 `.wal` textures and `.pk3` (zip) archives.
 - Duplicate property keys in a `.map` entity collapse on import.
 - Quake 2/3 and Hexen 2/Daikatana variants beyond preserving them.
 - Games with their own texture/material systems (more `GameConfig.cfg` fields).

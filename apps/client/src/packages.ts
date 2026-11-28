@@ -1,0 +1,123 @@
+// Quake-family packages: PAK archives (files inside files) and WAD2 / WAD3
+// texture collections. Pure parsing; textures.ts and vfs use them.
+
+export interface PakEntry {
+  name: string;
+  offset: number;
+  length: number;
+}
+
+const ascii = (bytes: Uint8Array): string => {
+  let s = "";
+  for (const b of bytes) {
+    if (b === 0) break;
+    s += String.fromCharCode(b);
+  }
+  return s;
+};
+
+/** The directory of a PAK file, or null if it is not one. */
+export function parsePak(buf: ArrayBuffer): PakEntry[] | null {
+  if (buf.byteLength < 12) return null;
+  const view = new DataView(buf);
+  if (ascii(new Uint8Array(buf, 0, 4)) !== "PACK") return null;
+  const dirOffset = view.getInt32(4, true);
+  const dirLength = view.getInt32(8, true);
+  if (dirOffset < 12 || dirLength < 0 || dirLength % 64 !== 0 || dirOffset + dirLength > buf.byteLength) return null;
+  const out: PakEntry[] = [];
+  for (let at = dirOffset; at < dirOffset + dirLength; at += 64) {
+    const name = ascii(new Uint8Array(buf, at, 56)).replace(/\\/g, "/");
+    const offset = view.getInt32(at + 56, true);
+    const length = view.getInt32(at + 60, true);
+    if (!name || offset < 0 || length < 0 || offset + length > buf.byteLength) continue;
+    out.push({ name, offset, length });
+  }
+  return out;
+}
+
+export interface WadTexture {
+  /** As written in maps (case kept; match it case-insensitively). */
+  name: string;
+  offset: number;
+  size: number;
+  /** 2: Quake (needs palette.lmp); 3: Half-Life (palette inside). */
+  version: 2 | 3;
+}
+
+/** The textures in a WAD2 or WAD3 file, or null if it is not one. */
+export function parseWad(buf: ArrayBuffer): WadTexture[] | null {
+  if (buf.byteLength < 12) return null;
+  const magic = ascii(new Uint8Array(buf, 0, 4));
+  if (magic !== "WAD2" && magic !== "WAD3") return null;
+  const version = magic === "WAD2" ? 2 : 3;
+  const view = new DataView(buf);
+  const count = view.getInt32(4, true);
+  const dir = view.getInt32(8, true);
+  if (count < 0 || dir < 12 || dir + count * 32 > buf.byteLength) return null;
+  const out: WadTexture[] = [];
+  for (let i = 0; i < count; i++) {
+    const at = dir + i * 32;
+    const offset = view.getInt32(at, true);
+    const diskSize = view.getInt32(at + 4, true);
+    const type = view.getUint8(at + 12);
+    const compression = view.getUint8(at + 13);
+    const name = ascii(new Uint8Array(buf, at + 16, 16));
+    // 0x44 'D' is a mip texture (0x43 'C' in some Half-Life WADs).
+    if ((type !== 0x44 && type !== 0x43) || compression !== 0 || !name) continue;
+    if (offset < 0 || offset + diskSize > buf.byteLength) continue;
+    out.push({ name, offset, size: diskSize, version });
+  }
+  return out;
+}
+
+export interface Rgba {
+  width: number;
+  height: number;
+  /** Rows top to bottom, 4 bytes a pixel. */
+  pixels: Uint8ClampedArray;
+}
+
+/**
+ * Decodes the full-size image of a mip texture. `palette` (768 bytes) is
+ * needed for WAD2; WAD3 textures carry their own. Quake's "{" textures are
+ * see-through at index 255, Half-Life's at pure blue.
+ */
+export function decodeMiptex(buf: ArrayBuffer, tex: WadTexture, palette: Uint8Array | null): Rgba | null {
+  const view = new DataView(buf, tex.offset);
+  if (tex.size < 40) return null;
+  const width = view.getUint32(16, true);
+  const height = view.getUint32(20, true);
+  const offset0 = view.getUint32(24, true);
+  if (width === 0 || height === 0 || width > 4096 || height > 4096 || offset0 + width * height > tex.size) return null;
+  const indices = new Uint8Array(buf, tex.offset + offset0, width * height);
+  let pal = palette;
+  if (tex.version === 3) {
+    // After the fourth (1/8 size) mip level: a 2-byte color count, then the palette.
+    const offset3 = view.getUint32(36, true);
+    const at = tex.offset + offset3 + Math.max(1, (width >> 3) * (height >> 3));
+    if (at + 2 + 768 > tex.offset + tex.size + 2 || at + 2 + 768 > buf.byteLength) return null;
+    pal = new Uint8Array(buf, at + 2, 768);
+  }
+  if (!pal || pal.length < 768) return null;
+  const seeThrough = tex.name.startsWith("{");
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < indices.length; i++) {
+    const c = indices[i]!;
+    const r = pal[c * 3]!;
+    const g = pal[c * 3 + 1]!;
+    const b = pal[c * 3 + 2]!;
+    pixels[i * 4] = r;
+    pixels[i * 4 + 1] = g;
+    pixels[i * 4 + 2] = b;
+    const clear = seeThrough && (tex.version === 2 ? c === 255 : r === 0 && g === 0 && b === 255);
+    pixels[i * 4 + 3] = clear ? 0 : 255;
+  }
+  return { width, height, pixels };
+}
+
+/** A gray ramp, for Quake WADs when no palette.lmp was found. */
+export function grayPalette(): Uint8Array {
+  const p = new Uint8Array(768);
+  for (let i = 0; i < 256; i++) p[i * 3] = p[i * 3 + 1] = p[i * 3 + 2] = i;
+  return p;
+}
