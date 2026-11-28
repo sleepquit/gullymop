@@ -142,6 +142,8 @@ function dimensionCanvas(text: string): HTMLCanvasElement {
 interface DimensionTags {
   bounds: Bounds;
   tags: Record<View2D, { across: THREE.Sprite; down: THREE.Sprite }>;
+  /** X, Y and Z sizes along the bounds' bottom edges in the 3D view. */
+  tags3d: [THREE.Sprite, THREE.Sprite, THREE.Sprite];
 }
 
 const formatLength = (n: number): string => (Math.abs(n - Math.round(n)) < 0.01 ? String(Math.round(n)) : n.toFixed(2));
@@ -564,6 +566,7 @@ export class MapViewer {
         r.clear();
         this.camera3d.aspect = rect.w / rect.h;
         this.camera3d.updateProjectionMatrix();
+        this.place3DDimensions(rect.h);
         r.render(this.scene, this.camera3d);
         if (!this.capturing) this.renderCompass(rect.x, y);
       } else {
@@ -1088,12 +1091,10 @@ export class MapViewer {
       return;
     }
     if (old) {
-      for (const t of Object.values(old.tags)) {
-        for (const sp of [t.across, t.down]) {
-          this.scene.remove(sp);
-          sp.material.map?.dispose();
-          sp.material.dispose();
-        }
+      for (const sp of [...Object.values(old.tags).flatMap((t) => [t.across, t.down]), ...old.tags3d]) {
+        this.scene.remove(sp);
+        sp.material.map?.dispose();
+        sp.material.dispose();
       }
       this.dimensions = null;
     }
@@ -1105,7 +1106,36 @@ export class MapViewer {
       return sp;
     };
     const tag = (kind: View2D) => ({ across: make(kind, VIEW_AXES[kind].right), down: make(kind, VIEW_AXES[kind].up) });
-    this.dimensions = { bounds, tags: { xy: tag("xy"), xz: tag("xz"), yz: tag("yz") } };
+    const make3d = (axis: number): THREE.Sprite => {
+      const sp = makeSprite(dimensionCanvas(size(bounds, axis)), 1);
+      sp.layers.set(L3D);
+      this.scene.add(sp);
+      return sp;
+    };
+    this.dimensions = { bounds, tags: { xy: tag("xy"), xz: tag("xz"), yz: tag("yz") }, tags3d: [make3d(0), make3d(1), make3d(2)] };
+  }
+
+  /** Places the 3D size tags on the bounds' edges nearest the camera, at a fixed on-screen size. */
+  private place3DDimensions(paneHeight: number): void {
+    const d = this.dimensions;
+    if (!d) return;
+    const b = d.bounds;
+    const cam = this.camera3d.position;
+    // The edges on the camera's side read best.
+    const near = (i: number): number => (Math.abs(cam.getComponent(i) - b.min[i]!) < Math.abs(cam.getComponent(i) - b.max[i]!) ? b.min[i]! : b.max[i]!);
+    const mid = (i: number): number => (b.min[i]! + b.max[i]!) / 2;
+    const [x, y, z] = d.tags3d;
+    x.position.set(mid(0), near(1), b.min[2]!);
+    y.position.set(near(0), mid(1), b.min[2]!);
+    z.position.set(near(0), near(1), mid(2));
+    // With sizeAttenuation off, scale is in view units at distance 1.
+    const perPx = (2 * Math.tan((this.camera3d.fov * Math.PI) / 360)) / Math.max(1, paneHeight);
+    for (const t of d.tags3d) t.scale.set(80 * perPx, 20 * perPx, 1);
+    // Only when the selection is big enough on screen for the tags not to pile up.
+    const extent = Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
+    const dist = Math.max(1, cam.distanceTo(new THREE.Vector3(mid(0), mid(1), mid(2))));
+    const onScreen = extent / dist / perPx;
+    for (const t of d.tags3d) t.visible = onScreen > 140;
   }
 
   setLines(key: string, segments: Vec3[], color: number, dashed = false): void {

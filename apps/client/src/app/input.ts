@@ -3,7 +3,7 @@ import { emptySelection, expandSelection, isContainerEntity, selectionTarget, ty
 import type { PickHit, PaneRect } from "../viewer";
 import { VIEW_AXES, boxFromDrag, projectedArea, restrictToDominantAxis, snap, type PaneKind, type View2D } from "../views";
 import { mapContextItems, ui } from "./actions";
-import { setSelection, viewer } from "./controller";
+import { selectionBounds, setSelection, viewer } from "./controller";
 import * as E from "./edit";
 import * as F from "./faces";
 import * as O from "./organize";
@@ -197,6 +197,38 @@ function extrudeDistance(d: Extract<Drag, { kind: "extrude" }>, x: number, y: nu
   return (p[0] - d.origin[0]) * d.normal[0] + (p[1] - d.origin[1]) * d.normal[1] + (p[2] - d.origin[2]) * d.normal[2];
 }
 
+// ---- move guides ---------------------------------------------------------------------------
+
+/** Where the moved selection's center started. */
+let traceFrom: Vec3 | null = null;
+
+/**
+ * While moving: TrenchBroom's trace line from where the selection started
+ * (brighter when held to one axis with Shift), and spikes along the three
+ * axes through its center to line it up with other things.
+ */
+function showMoveGuides(applied: Vec3 | null, restricted: boolean): void {
+  if (!applied || !traceFrom) {
+    viewer.setLines("move-trace", [], 0);
+    viewer.setLines("move-spikes", [], 0);
+    traceFrom = null;
+    return;
+  }
+  const to: Vec3 = [traceFrom[0] + applied[0], traceFrom[1] + applied[1], traceFrom[2] + applied[2]];
+  viewer.setLines("move-trace", [traceFrom, to], restricted ? 0xffe066 : 0xd9c58a);
+  const L = 16384;
+  viewer.setLines(
+    "move-spikes",
+    [
+      [to[0] - L, to[1], to[2]], [to[0] + L, to[1], to[2]],
+      [to[0], to[1] - L, to[2]], [to[0], to[1] + L, to[2]],
+      [to[0], to[1], to[2] - L], [to[0], to[1], to[2] + L],
+    ],
+    0x8fa8a4,
+    true,
+  );
+}
+
 // ---- soft claims ---------------------------------------------------------------------------
 
 /** Everything the selection moves, by id. */
@@ -336,9 +368,12 @@ function updateMove(d: Extract<Drag, { kind: "move" }>, e: PointerEvent): void {
     if (d.duplicate) E.duplicateForDrag();
     d.started = true;
     claim(selectedIds());
+    const b = selectionBounds();
+    traceFrom = b ? [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2] : null;
   }
   d.applied = target;
   E.moveSelection(delta);
+  showMoveGuides(d.applied, e.shiftKey);
 }
 
 function updateDraw(d: Extract<Drag, { kind: "draw" }>, e: PointerEvent): void {
@@ -419,6 +454,7 @@ function endDrag(commit: boolean): void {
   }
   if ((d.kind === "move" || d.kind === "extrude") && d.started) {
     claim(null);
+    showMoveGuides(null, false);
     const session = S.session.value;
     if (session) {
       if (!commit) session.undo.undo();

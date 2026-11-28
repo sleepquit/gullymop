@@ -200,7 +200,10 @@ volume. Esc cancels a drag, then the tool, then the selection.
   *Select Linked Groups* and *Separate Linked Groups* are in the Edit menu.
   *View › Hide / Isolate / Show All* (Ctrl+Alt+I, Ctrl+I, Ctrl+Shift+I) are
   just for you too.
-- *Finding things:* the 2D views label the selection's size; *View › Entity
+- *Finding things:* the 2D views (and the 3D view, when the selection is big
+  enough on screen) label the selection's size; while you move something a
+  trace line runs from where it started and dashed spikes along the three
+  axes help line it up; *View › Entity
   Links* draws target → targetname lines (all, connected to the selection, or
   none); *Select › Select by Line Number* uses the lines of the downloaded
   `.map`; *View › Camera › Move Camera To* takes a position. Undo and redo bring
