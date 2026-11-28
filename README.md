@@ -205,6 +205,12 @@ volume. Esc cancels a drag, then the tool, then the selection.
   none); *Select › Select by Line Number* uses the lines of the downloaded
   `.map`; *View › Camera › Move Camera To* takes a position. Undo and redo bring
   back the selection that went with the step.
+- *Camera bookmarks:* Ctrl+Shift+1–9 remembers the 3D camera and the 2D
+  views, Shift+1–9 goes back (View › Camera Bookmarks; kept in your browser
+  per room or map).
+- *Map bounds:* the worldspawn's `_tb_soft_map_bounds` (or the game config's
+  soft bounds) is drawn as a dashed box, and anything outside it is listed in
+  Issues.
 - *Leaks:* open a `.pts` or `.lin` (or drop it on the window) to draw the leak
   trace and stand at its start; *View › Camera › Next/Previous Point*
   (Ctrl+Alt+. and Ctrl+Alt+,) walks along it. A `.prt` draws the portals.

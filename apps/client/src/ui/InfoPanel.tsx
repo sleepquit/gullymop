@@ -32,7 +32,7 @@ export function InfoPanel(): JSX.Element {
         tabs={[
           { id: "chat", label: "Chat", badge: S.unreadChat.value, hidden: !inRoom },
           { id: "console", label: "Console", badge: S.unreadConsole.value },
-          { id: "issues", label: `Issues (${problems.length})` },
+          { id: "issues", label: `Issues (${problems.length + S.outOfBounds.value.length})` },
         ]}
       />
       <div style={{ flex: 1, minHeight: 0, display: "flex", paddingTop: "6px" }}>
@@ -82,7 +82,8 @@ function Console(): JSX.Element {
 
 function Issues(): JSX.Element {
   const problems = S.built.value?.problems ?? [];
-  if (problems.length === 0) {
+  const outside = S.outOfBounds.value;
+  if (problems.length === 0 && outside.length === 0) {
     return (
       <ul class="console">
         <li>No issues found.</li>
@@ -97,6 +98,12 @@ function Issues(): JSX.Element {
             {p.classname} #{p.entityIndex}, brush {p.primitiveIndex}
           </span>
           <span class="sub">{p.codes.join(", ")}</span>
+        </li>
+      ))}
+      {outside.map((o) => (
+        <li class="clickable" title="Outside the map bounds" onClick={() => viewer.focusOn(o.center)}>
+          <span class="grow">{o.label}</span>
+          <span class="sub">outside map bounds</span>
         </li>
       ))}
     </ul>

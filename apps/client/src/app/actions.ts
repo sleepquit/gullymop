@@ -4,6 +4,7 @@ import * as C from "./controller";
 import * as E from "./edit";
 import * as F from "./faces";
 import "./groupbounds";
+import "./mapbounds";
 import * as L from "./links";
 import * as Lk from "./leaks";
 import * as O from "./organize";
@@ -12,6 +13,7 @@ import * as S from "./store";
 import * as T from "./tools";
 import * as SW from "./sweeptool";
 import * as Lg from "./linked";
+import * as Bm from "./bookmarks";
 
 /**
  * Every command, with TrenchBroom's default shortcut, in one table. The menu
@@ -187,6 +189,10 @@ const list: Action[] = [
   { id: "file.unloadPortals", label: "Unload Portal File", run: () => Lk.unloadPortalFile(), enabled: () => S.portalFile.value !== null },
   { id: "view.pointNext", label: "Move Camera to Next Point", keys: ["Ctrl+Alt+."], run: () => Lk.stepPoint(1), enabled: () => S.pointFile.value !== null },
   { id: "view.pointPrev", label: "Move Camera to Previous Point", keys: ["Ctrl+Alt+,"], run: () => Lk.stepPoint(-1), enabled: () => S.pointFile.value !== null },
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n): Action[] => [
+    { id: `view.bookmark.go.${n}`, label: `Go to Bookmark ${n}`, keys: [`Shift+${n}`], run: () => Bm.goToBookmark(n), enabled: () => Bm.hasBookmark(n) },
+    { id: `view.bookmark.save.${n}`, label: `Save Bookmark ${n}`, keys: [`Ctrl+Shift+${n}`], run: () => Bm.saveBookmark(n), enabled: hasDoc },
+  ]),
   { id: "view.moveCamera", label: "Move Camera To…", run: () => E.promptMoveCamera() },
   { id: "select.lines", label: "Select by Line Number…", run: () => E.promptSelectLines() },
   { id: "view.showGrid", label: "Show Grid", keys: ["0"], run: () => E.toggleShowGrid(), checked: () => S.showGrid.value },
@@ -392,6 +398,10 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
         items: ["view.showGrid", "view.snap", "-", "view.gridUp", "view.gridDown", "-", ...GRID_SIZES.map((g) => `view.grid.${g}`)],
       },
       { title: "Camera", items: ["view.focus", "view.frameAll", "view.moveCamera", "-", "view.pointNext", "view.pointPrev"] },
+      {
+        title: "Camera Bookmarks",
+        items: [...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `view.bookmark.go.${n}`), "-", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `view.bookmark.save.${n}`)],
+      },
       { title: "Layout", items: ["view.layout.1", "view.layout.2", "view.layout.3", "view.layout.4"] },
       "view.cycle",
       "view.maximize",
