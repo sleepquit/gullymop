@@ -507,6 +507,44 @@ export class MapViewer {
     this.render();
   }
 
+  // ---- compass: which way X, Y and Z point, in the 3D view's corner ----------------------------
+
+  private compass: { scene: THREE.Scene; camera: THREE.OrthographicCamera } | null = null;
+
+  private renderCompass(x: number, y: number): void {
+    if (!this.compass) {
+      const scene = new THREE.Scene();
+      const axes: Array<[THREE.Vector3, number]> = [
+        [new THREE.Vector3(1, 0, 0), 0xff6b6b],
+        [new THREE.Vector3(0, 1, 0), 0x69db7c],
+        [new THREE.Vector3(0, 0, 1), 0x74c0fc],
+      ];
+      for (const [dir, color] of axes) {
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.75, 8), new THREE.MeshBasicMaterial({ color }));
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 12), new THREE.MeshBasicMaterial({ color }));
+        // Cylinders and cones stand along +Y; turn them onto the axis.
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        shaft.quaternion.copy(q);
+        tip.quaternion.copy(q);
+        shaft.position.copy(dir).multiplyScalar(0.375);
+        tip.position.copy(dir).multiplyScalar(0.9);
+        scene.add(shaft, tip);
+      }
+      const camera = new THREE.OrthographicCamera(-1.25, 1.25, 1.25, -1.25, 0.1, 10);
+      this.compass = { scene, camera };
+    }
+    const { scene, camera } = this.compass;
+    camera.quaternion.copy(this.camera3d.quaternion);
+    camera.position.copy(this.lookDirection()).multiplyScalar(-4);
+    camera.updateMatrixWorld();
+    const size = 56;
+    const r = this.renderer;
+    r.setViewport(x + 8, y + 8, size, size);
+    r.setScissor(x + 8, y + 8, size, size);
+    r.clearDepth();
+    r.render(scene, camera);
+  }
+
   private render(): void {
     const r = this.renderer;
     const fullH = this.el.clientHeight;
@@ -525,6 +563,7 @@ export class MapViewer {
         this.camera3d.aspect = rect.w / rect.h;
         this.camera3d.updateProjectionMatrix();
         r.render(this.scene, this.camera3d);
+        this.renderCompass(rect.x, y);
       } else {
         r.clear();
         const cam = this.place2D(rect.kind, rect.w, rect.h);
