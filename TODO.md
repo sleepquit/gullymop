@@ -64,7 +64,7 @@ primitive keeps its texture matrix, so its texture does not turn with it.
 
 ## Project
 
-- Pick a final name (working titles: Gullymop, "Trenchcoat").
+Done: the name is gullymop (a gully is a trench, a mop is a broom).
 
 ## Dev notes
 
