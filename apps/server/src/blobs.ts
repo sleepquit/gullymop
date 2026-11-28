@@ -88,6 +88,76 @@ export function imageSize(buf: Buffer, ext: ImageExt): { width: number; height: 
   }
 }
 
+/**
+ * Removes metadata (text, EXIF with its GPS position, XMP, ICC profiles,
+ * comments, timestamps) from an image without decoding it: PNG chunks, JPEG
+ * segments and WebP chunks that carry no pixels are dropped. Returns the
+ * input unchanged if it does not parse.
+ */
+export function stripMetadata(buf: Buffer, ext: ImageExt): Buffer {
+  try {
+    if (ext === "png") {
+      const keep = new Set(["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "sRGB", "cHRM", "sBIT", "pHYs", "acTL", "fcTL", "fdAT"]);
+      const out: Buffer[] = [buf.subarray(0, 8)];
+      let i = 8;
+      while (i + 12 <= buf.length) {
+        const len = buf.readUInt32BE(i);
+        const type = buf.toString("ascii", i + 4, i + 8);
+        const end = i + 12 + len;
+        if (end > buf.length) return buf;
+        if (keep.has(type)) out.push(buf.subarray(i, end));
+        i = end;
+        if (type === "IEND") break;
+      }
+      return Buffer.concat(out);
+    }
+    if (ext === "jpg") {
+      const out: Buffer[] = [buf.subarray(0, 2)];
+      let i = 2;
+      while (i + 4 <= buf.length) {
+        if (buf[i] !== 0xff) return buf;
+        const marker = buf[i + 1]!;
+        if (marker === 0xda) {
+          out.push(buf.subarray(i)); // start of scan: the rest is image data
+          return Buffer.concat(out);
+        }
+        const len = buf.readUInt16BE(i + 2);
+        const end = i + 2 + len;
+        if (end > buf.length) return buf;
+        // Keep JFIF (APP0) and Adobe (APP14, for color transforms); drop other APPn and comments.
+        const drop = (marker >= 0xe1 && marker <= 0xef && marker !== 0xee) || marker === 0xfe;
+        if (!drop) out.push(buf.subarray(i, end));
+        i = end;
+      }
+      return buf;
+    }
+    if (ext === "webp") {
+      const out: Buffer[] = [];
+      let i = 12;
+      while (i + 8 <= buf.length) {
+        const type = buf.toString("ascii", i, i + 4);
+        const len = buf.readUInt32LE(i + 4);
+        const end = i + 8 + len + (len % 2);
+        if (end > buf.length + 1) return buf;
+        if (type !== "EXIF" && type !== "XMP " && type !== "ICCP") {
+          const chunk = Buffer.from(buf.subarray(i, Math.min(end, buf.length)));
+          // VP8X flags say which optional chunks exist: clear ICC, EXIF and XMP.
+          if (type === "VP8X" && chunk.length > 8) chunk[8] = chunk[8]! & ~(0x20 | 0x08 | 0x04);
+          out.push(chunk);
+        }
+        i = end;
+      }
+      const body = Buffer.concat(out);
+      const head = Buffer.from(buf.subarray(0, 12));
+      head.writeUInt32LE(body.length + 4, 4);
+      return Buffer.concat([head, body]);
+    }
+  } catch {
+    return buf;
+  }
+  return buf;
+}
+
 /** Texture names as used on brush faces: letters, digits, `_ - . /`, no `..`. */
 export function validTextureName(name: unknown): name is string {
   return (

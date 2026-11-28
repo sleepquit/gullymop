@@ -6,7 +6,7 @@ import { extname, join, normalize, sep } from "node:path";
 import { WebSocketServer } from "ws";
 import { setTextureEntry, textureManifest, toMapDoc } from "@gullymop/doc";
 import { serializeMap } from "@gullymop/mapcore";
-import { CONTENT_TYPES, imageSize, sniffImage, validTextureName, type ImageExt } from "./blobs";
+import { CONTENT_TYPES, imageSize, sniffImage, stripMetadata, validTextureName, type ImageExt } from "./blobs";
 import type { ServerConfig } from "./config";
 import { RoomError, RoomManager, cleanName, type CheckpointInfo } from "./rooms";
 import { AdminStore } from "./admins";
@@ -182,14 +182,16 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       if (!validTextureName(name)) {
         throw new RoomError(400, "Texture names may use letters, digits and _ - . / * + { } # ~ ! $ only (up to 128 characters).");
       }
-      const body = await readBody(req, config.maxTextureBytes);
-      const ext = sniffImage(body, query.get("ext") === "tga");
+      const raw = await readBody(req, config.maxTextureBytes);
+      const ext = sniffImage(raw, query.get("ext") === "tga");
       if (!ext) throw new RoomError(415, "Only PNG, JPEG, WebP and TGA images can be uploaded.");
-      const dims = imageSize(body, ext);
+      const dims = imageSize(raw, ext);
       if (!dims || dims.width < 1 || dims.height < 1) throw new RoomError(415, "That image looks damaged.");
       if (dims.width > config.maxTextureSize || dims.height > config.maxTextureSize) {
         throw new RoomError(413, `Textures can be at most ${config.maxTextureSize} pixels wide and high.`);
       }
+      // What is stored (and counted) is the image without its metadata.
+      const body = stripMetadata(raw, ext);
 
       const manifest = textureManifest(room.doc);
       const kept = [...manifest].filter(([n]) => n !== name).map(([, e]) => e);
@@ -466,7 +468,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       const dims = ext ? imageSize(body, ext) : null;
       if (!ext || ext === "tga" || !dims) throw new RoomError(415, "The picture must be a PNG, JPEG or WebP image.");
       if (dims.width > 1024 || dims.height > 1024) throw new RoomError(413, "The picture can be at most 1024 pixels wide and high.");
-      manager.setThumbnail(room, manager.blobs.put(body, ext));
+      manager.setThumbnail(room, manager.blobs.put(stripMetadata(body, ext), ext));
       return sendJson(res, 200, { room: manager.summary(room) });
     }
 

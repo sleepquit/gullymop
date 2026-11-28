@@ -549,7 +549,8 @@ describe("texture uploads", () => {
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
     "base64",
   );
-  const PNG2 = Buffer.concat([PNG, Buffer.from("extra")]); // different bytes, still starts like a PNG
+  // A different image file: the same pixels with a pixel-size chunk (kept by metadata stripping).
+  const PNG2 = Buffer.concat([PNG.subarray(0, 33), Buffer.from("00000009704859730000000100000001001c4c1c95", "hex"), PNG.subarray(33)]);
 
   async function ticket(roomId: string, opts: { spectate?: boolean; name?: string } = {}) {
     const res = await api("POST", `/api/rooms/${roomId}/join`, {
@@ -726,7 +727,7 @@ describe("texture uploads", () => {
   it("enforces per-room limits", async () => {
     await server.close();
     server = await startServer(
-      loadConfig({}, { port: 0, host: "127.0.0.1", dataDir: dir, clientDist: undefined, maxRoomTextures: 2, maxRoomTextureBytes: PNG.length * 2 + 10 }),
+      loadConfig({}, { port: 0, host: "127.0.0.1", dataDir: dir, clientDist: undefined, maxRoomTextures: 2, maxRoomTextureBytes: PNG.length + PNG2.length + 10 }),
     );
     const { room } = await createRoom();
     const tk = await ticket(room.id);

@@ -46,9 +46,9 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Safety and moderation (before an open public instance)
 
-- Texture uploads: re-encoding to strip metadata (type is sniffed from the
-  bytes and the header's size is checked; there is no image decoder on the
-  server yet).
+- Nothing open. Uploads are sniffed by content, size-checked from the header
+  and stripped of metadata; a full re-encode would need an image decoder on
+  the server.
 
 ## Public maps
 

@@ -250,7 +250,8 @@ each, 500 per room, 64 MB total; the file name becomes the texture name).
 *Replace*, swaps it for everyone at once. *Share mine* uploads the textures
 your map uses from your own folder (textures from WADs go up as PNG). Room textures win over local files.
 Uploads are stored once per unique file and deleted when no room or checkpoint
-uses them.
+uses them. Metadata (EXIF, including any GPS position, text, XMP, color
+profiles) is removed from uploaded images.
 
 ### History
 
