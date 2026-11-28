@@ -1,4 +1,5 @@
 import { parsePak } from "./packages";
+import { readZipDirectory, readZipEntry, type ZipDirEntry } from "./zip";
 /**
  * A tiny in-memory file system built from whatever the user picks or drops:
  * individual files or whole folders. Paths are POSIX-style; lookups are
@@ -7,7 +8,26 @@ import { parsePak } from "./packages";
 
 export interface VFile {
   path: string;
+  /** The file, or for an entry of a .pk3/.zip archive, the archive itself (see `zip`). */
   file: File;
+  /** Set for archive entries: read them with readVFile. */
+  zip?: ZipDirEntry;
+}
+
+const opened = new WeakMap<ZipDirEntry, Promise<File>>();
+
+/** The file's contents as a File (inflating archive entries the first time). */
+export function readVFile(v: VFile): Promise<File> {
+  if (!v.zip) return Promise.resolve(v.file);
+  const entry = v.zip;
+  let p = opened.get(entry);
+  if (!p) {
+    p = readZipEntry(v.file, entry).then((blob) => new File([blob], basename(v.path)));
+    opened.set(entry, p);
+    // A failed read may work next time (or fail the same way, without caching the error).
+    p.catch(() => opened.delete(entry));
+  }
+  return p;
 }
 
 export function normalizePath(p: string): string {
@@ -44,7 +64,7 @@ export class VirtualFs {
   add(entries: VFile[]): void {
     for (const e of entries) {
       const path = normalizePath(e.path);
-      this.files.set(path.toLowerCase(), { path, file: e.file });
+      this.files.set(path.toLowerCase(), { path, file: e.file, ...(e.zip ? { zip: e.zip } : {}) });
     }
   }
 
@@ -71,13 +91,13 @@ export class VirtualFs {
   async readBuffer(path: string): Promise<ArrayBuffer> {
     const entry = this.files.get(normalizePath(path).toLowerCase());
     if (!entry) throw new Error(`File not found: ${path}`);
-    return entry.file.arrayBuffer();
+    return (await readVFile(entry)).arrayBuffer();
   }
 
   async readText(path: string): Promise<string> {
     const entry = this.files.get(normalizePath(path).toLowerCase());
     if (!entry) throw new Error(`File not found: ${path}`);
-    return entry.file.text();
+    return (await readVFile(entry)).text();
   }
 }
 
@@ -132,13 +152,22 @@ export async function entriesFromDataTransfer(dt: DataTransfer): Promise<VFile[]
 }
 
 /**
- * Quake PAK archives become the files inside them (path "pak0.pak/gfx/palette.lmp"),
- * so their palettes, WADs and textures are found like loose files.
+ * Quake PAK and Quake 3 style PK3 (zip) archives become the files inside them
+ * (path "pak0.pak/gfx/palette.lmp"), so their palettes, WADs, models and
+ * textures are found like loose files. PK3 entries are read when first used.
  */
 export async function expandPaks(entries: VFile[]): Promise<VFile[]> {
   const out: VFile[] = [];
   for (const e of entries) {
     out.push(e);
+    if (/\.(pk3|pk4|zip)$/i.test(e.path) && !e.zip) {
+      try {
+        for (const z of (await readZipDirectory(e.file)) ?? []) out.push({ path: `${e.path}/${z.name}`, file: e.file, zip: z });
+      } catch {
+        // Not readable: keep just the archive itself.
+      }
+      continue;
+    }
     if (!/\.pak$/i.test(e.path)) continue;
     try {
       const dir = parsePak(await e.file.arrayBuffer());

@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { TGALoader } from "three/addons/loaders/TGALoader.js";
 import type { TextureSize } from "@gullymop/mapcore";
-import { normalizePath, type VFile } from "./vfs";
-import { decodeMiptex, grayPalette, parseWad, type WadTexture } from "./packages";
+import { normalizePath, readVFile, type VFile } from "./vfs";
+import { decodeMiptex, decodeWal, grayPalette, parseWad, pcxPalette, type Rgba, type WadTexture } from "./packages";
 
 /**
  * Resolves texture names from a map to GPU textures.
@@ -21,7 +21,7 @@ export interface LoadedTexture {
   placeholder: boolean;
 }
 
-const IMAGE_EXT = /\.(png|jpe?g|webp|tga)$/i;
+const IMAGE_EXT = /\.(png|jpe?g|webp|tga|wal)$/i;
 /** Size assumed for placeholders, so Valve UV math has something to work with. */
 const PLACEHOLDER_SIZE = 64;
 
@@ -76,6 +76,24 @@ export function makePlaceholder(name: string): LoadedTexture {
   return { texture, width: PLACEHOLDER_SIZE, height: PLACEHOLDER_SIZE, placeholder: true };
 }
 
+/** An 8-bit image as a GPU texture (rows stored bottom-up, as the UV math expects). */
+function rgbaTexture(img: Rgba): LoadedTexture {
+  const rows = new Uint8Array(img.pixels.length);
+  const stride = img.width * 4;
+  for (let y = 0; y < img.height; y++) rows.set(img.pixels.subarray((img.height - 1 - y) * stride, (img.height - y) * stride), y * stride);
+  const texture = configure(new THREE.DataTexture(rows, img.width, img.height, THREE.RGBAFormat));
+  return { texture, width: img.width, height: img.height, placeholder: false };
+}
+
+async function rgbaToPng(img: Rgba, name: string): Promise<File | undefined> {
+  const canvas = document.createElement("canvas");
+  canvas.width = img.width;
+  canvas.height = img.height;
+  canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img.pixels), img.width, img.height), 0, 0);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  return blob ? new File([blob], `${name.replace(/[^A-Za-z0-9_\-.]/g, "_")}.png`, { type: "image/png" }) : undefined;
+}
+
 async function loadImage(file: File): Promise<LoadedTexture> {
   if (/\.tga$/i.test(file.name)) {
     const tex = new TGALoader().parse(await file.arrayBuffer());
@@ -103,7 +121,7 @@ export interface RemoteTexture {
 const normalizeName = (name: string): string => name.replace(/\\/g, "/").toLowerCase();
 
 export class TextureLibrary {
-  private index = new Map<string, File>();
+  private index = new Map<string, VFile>();
   private cache = new Map<string, LoadedTexture>();
   /** Which room upload (by hash) each cached texture came from; "" for local files and placeholders. */
   private source = new Map<string, string>();
@@ -120,6 +138,8 @@ export class TextureLibrary {
   /** Textures inside WAD files, by lowercase name. */
   private wadIndex = new Map<string, { buf: ArrayBuffer; tex: WadTexture }>();
   private palette: Uint8Array | null = null;
+  /** Quake 2's palette, for .wal textures. */
+  private q2Palette: Uint8Array | null = null;
 
   /** The game palette (gfx/palette.lmp), or a gray ramp when the folder has none. */
   quakePalette(): Uint8Array {
@@ -133,10 +153,19 @@ export class TextureLibrary {
   async indexWads(entries: VFile[]): Promise<{ wads: number; textures: number; needsPalette: boolean }> {
     this.wadIndex.clear();
     this.palette = null;
+    this.q2Palette = null;
     const pal = entries.find((e) => /(^|\/)gfx\/palette\.lmp$/i.test(normalizePath(e.path)));
     if (pal) {
-      const bytes = new Uint8Array(await pal.file.arrayBuffer());
+      const bytes = new Uint8Array(await (await readVFile(pal)).arrayBuffer());
       if (bytes.length >= 768) this.palette = bytes.slice(0, 768);
+    }
+    const colormap = entries.find((e) => /(^|\/)pics\/colormap\.pcx$/i.test(normalizePath(e.path)));
+    if (colormap) {
+      try {
+        this.q2Palette = pcxPalette(await (await readVFile(colormap)).arrayBuffer());
+      } catch {
+        this.q2Palette = null;
+      }
     }
     let wads = 0;
     let needsPalette = false;
@@ -144,7 +173,7 @@ export class TextureLibrary {
     for (const e of entries.filter((x) => /\.wad$/i.test(x.path))) {
       let buf: ArrayBuffer;
       try {
-        buf = await e.file.arrayBuffer();
+        buf = await (await readVFile(e)).arrayBuffer();
       } catch {
         continue;
       }
@@ -167,14 +196,9 @@ export class TextureLibrary {
     const hit = this.wadIndex.get(name.toLowerCase());
     if (!hit) return undefined;
     const img = decodeMiptex(hit.buf, hit.tex, hit.tex.version === 2 ? (this.palette ?? grayPalette()) : null);
-    if (!img) return undefined;
-    // Stored bottom-up like other data textures (the UV math expects flipped uploads).
-    const rows = new Uint8Array(img.pixels.length);
-    const stride = img.width * 4;
-    for (let y = 0; y < img.height; y++) rows.set(img.pixels.subarray((img.height - 1 - y) * stride, (img.height - y) * stride), y * stride);
-    const texture = configure(new THREE.DataTexture(rows, img.width, img.height, THREE.RGBAFormat));
-    return { texture, width: img.width, height: img.height, placeholder: false };
+    return img ? rgbaTexture(img) : undefined;
   }
+
 
   setFiles(entries: VFile[]): void {
     this.disposeAll();
@@ -184,11 +208,12 @@ export class TextureLibrary {
       .sort((a, b) => a.path.length - b.path.length);
     this.imageCount = images.length;
     const names = new Set<string>();
-    for (const { path, file } of images) {
+    for (const entry of images) {
+      const { path } = entry;
       const segments = normalizePath(path).replace(IMAGE_EXT, "").toLowerCase().split("/");
       for (let k = 0; k < segments.length; k++) {
         const key = segments.slice(k).join("/");
-        if (!this.index.has(key)) this.index.set(key, file);
+        if (!this.index.has(key)) this.index.set(key, entry);
       }
       // Name it the way a map would: the path below a "textures" folder, else just the file name.
       const at = segments.lastIndexOf("textures");
@@ -245,14 +270,9 @@ export class TextureLibrary {
     return t ? { width: t.width, height: t.height, placeholder: t.placeholder } : undefined;
   }
 
-  private lookup(name: string): File | undefined {
+  private lookup(name: string): VFile | undefined {
     const key = normalizeName(name);
     return this.index.get(key) ?? this.index.get(key.replace(/^textures\//, ""));
-  }
-
-  /** A file from the user's own folder that matches this texture name, if any. */
-  localFileFor(name: string): File | undefined {
-    return this.lookup(name);
   }
 
   /** The image for a texture as a file: the room's upload first, else your own (WADs as PNG). */
@@ -268,20 +288,30 @@ export class TextureLibrary {
     return this.uploadableFileFor(name);
   }
 
-  /** Like localFileFor, but a texture from a WAD comes back as a PNG (so it can be uploaded). */
+  /** Your own image for a texture, as a file; WAD and .wal textures come back as PNG (so they can be uploaded). */
   async uploadableFileFor(name: string): Promise<File | undefined> {
-    const file = this.lookup(name);
-    if (file) return file;
+    const entry = this.lookup(name);
+    if (entry) {
+      const file = await readVFile(entry);
+      if (!/\.wal$/i.test(entry.path)) return file;
+      const img = decodeWal(await file.arrayBuffer(), this.q2Palette ?? grayPalette());
+      return img ? rgbaToPng(img, name) : undefined;
+    }
     const hit = this.wadIndex.get(name.toLowerCase());
     if (!hit) return undefined;
     const img = decodeMiptex(hit.buf, hit.tex, hit.tex.version === 2 ? (this.palette ?? grayPalette()) : null);
-    if (!img) return undefined;
-    const canvas = document.createElement("canvas");
-    canvas.width = img.width;
-    canvas.height = img.height;
-    canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img.pixels), img.width, img.height), 0, 0);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    return blob ? new File([blob], `${name.replace(/[^A-Za-z0-9_\-.]/g, "_")}.png`, { type: "image/png" }) : undefined;
+    return img ? rgbaToPng(img, name) : undefined;
+  }
+
+  /** Reads one of your own images into a texture (.wal with the Quake 2 palette). */
+  private async loadEntry(entry: VFile): Promise<LoadedTexture> {
+    const file = await readVFile(entry);
+    if (/\.wal$/i.test(entry.path)) {
+      const img = decodeWal(await file.arrayBuffer(), this.q2Palette ?? grayPalette());
+      if (!img) throw new Error("Not a .wal texture");
+      return rgbaTexture(img);
+    }
+    return loadImage(file);
   }
 
   /**
@@ -349,7 +379,7 @@ export class TextureLibrary {
         }
         if (file) {
           try {
-            this.cache.set(name, await loadImage(file));
+            this.cache.set(name, await this.loadEntry(file));
             this.source.set(name, remote ? wanted : "");
             found++;
             return;

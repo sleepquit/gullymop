@@ -250,10 +250,12 @@ marker and name in the 2D views; their selections are outlined in their color
 The editor reads textures from a local folder (*File › Open Game Folder…*, or drop
 one on the page): PNG, JPEG, WebP and TGA, matched by name anywhere in the
 folder, with `GameConfig.cfg` and `.fgd` files picked up from it too. Quake
-`.wad` (WAD2) and Half-Life `.wad` (WAD3) files are read too, and `.pak`
-archives are opened so the textures, WADs and `gfx/palette.lmp` inside them
-are found (Quake WADs need that palette for their colors). Missing textures
-show as colored placeholders with their name.
+`.wad` (WAD2), Half-Life `.wad` (WAD3) and Quake 2 `.wal` files are read too,
+and `.pak` and `.pk3` (zip) archives are opened so the textures, WADs, models
+and palettes inside them are found (Quake WADs need `gfx/palette.lmp`, Quake 2
+textures `pics/colormap.pcx`). Point entities whose FGD class has a
+`model(...)` show their Quake `.mdl` model. Missing textures show as colored
+placeholders with their name.
 
 In a room, the Room tab's **Room textures → Upload…** adds images for everyone (up to 4 MB
 each, 500 per room, 64 MB total; the file name becomes the texture name).

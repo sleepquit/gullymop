@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { decodeWal, pcxPalette } from "../src/packages";
+import { readZipDirectory, readZipEntry, makeZip } from "../src/zip";
+
+describe("Quake 2 textures", () => {
+  it("decodes a .wal with a palette", () => {
+    const buf = new ArrayBuffer(100 + 4);
+    const v = new DataView(buf);
+    v.setUint32(32, 2, true);
+    v.setUint32(36, 2, true);
+    v.setUint32(40, 100, true);
+    new Uint8Array(buf, 100).set([0, 1, 2, 255]);
+    const pal = new Uint8Array(768);
+    pal.set([10, 20, 30, 40, 50, 60, 70, 80, 90]);
+    const img = decodeWal(buf, pal)!;
+    expect(img.width).toBe(2);
+    expect([...img.pixels.slice(0, 8)]).toEqual([10, 20, 30, 255, 40, 50, 60, 255]);
+    expect(img.pixels[15]).toBe(0);
+  });
+  it("reads the palette from a PCX", () => {
+    const b = new Uint8Array(128 + 10 + 769);
+    b[0] = 0x0a;
+    b[3] = 8;
+    b[b.length - 769] = 0x0c;
+    b[b.length - 768] = 7;
+    expect(pcxPalette(b.buffer)?.[0]).toBe(7);
+    expect(pcxPalette(new ArrayBuffer(10))).toBeNull();
+  });
+});
+
+describe("zip reading", () => {
+  it("reads back stored entries", async () => {
+    const zip = makeZip([
+      { name: "textures/a.txt", data: new TextEncoder().encode("hello") },
+      { name: "maps/b.map", data: new TextEncoder().encode("{}") },
+    ]);
+    const blob = new Blob([zip as Uint8Array<ArrayBuffer>]);
+    const dir = (await readZipDirectory(blob))!;
+    expect(dir.map((d) => d.name)).toEqual(["textures/a.txt", "maps/b.map"]);
+    expect(await (await readZipEntry(blob, dir[0]!)).text()).toBe("hello");
+  });
+  it("inflates deflated entries", async () => {
+    // "hi hi hi" deflated (raw), as a one-entry zip built by hand.
+    const raw = new Uint8Array(await new Response(new Blob([new TextEncoder().encode("hi hi hi")]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+    const name = new TextEncoder().encode("x.txt");
+    const local = new Uint8Array(30 + name.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(8, 8, true);
+    lv.setUint32(18, raw.length, true);
+    lv.setUint32(22, 8, true);
+    lv.setUint16(26, name.length, true);
+    local.set(name, 30);
+    const cd = new Uint8Array(46 + name.length);
+    const cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(10, 8, true);
+    cv.setUint32(20, raw.length, true);
+    cv.setUint32(24, 8, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(42, 0, true);
+    cd.set(name, 46);
+    const end = new Uint8Array(22);
+    const ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, 1, true);
+    ev.setUint16(10, 1, true);
+    ev.setUint32(12, cd.length, true);
+    ev.setUint32(16, local.length + raw.length, true);
+    const blob = new Blob([local, raw, cd, end]);
+    const dir = (await readZipDirectory(blob))!;
+    expect(dir[0]).toMatchObject({ name: "x.txt", method: 8, size: 8 });
+    expect(await (await readZipEntry(blob, dir[0]!)).text()).toBe("hi hi hi");
+  });
+});

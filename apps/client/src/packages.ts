@@ -121,3 +121,34 @@ export function grayPalette(): Uint8Array {
   for (let i = 0; i < 256; i++) p[i * 3] = p[i * 3 + 1] = p[i * 3 + 2] = i;
   return p;
 }
+
+/**
+ * Decodes a Quake 2 .wal texture (largest mip level) with the game palette
+ * (from pics/colormap.pcx). Index 255 is see-through, as in Quake 2.
+ */
+export function decodeWal(buf: ArrayBuffer, palette: Uint8Array): Rgba | null {
+  if (buf.byteLength < 100 || palette.length < 768) return null;
+  const v = new DataView(buf);
+  const width = v.getUint32(32, true);
+  const height = v.getUint32(36, true);
+  const offset0 = v.getUint32(40, true);
+  if (width === 0 || height === 0 || width > 4096 || height > 4096 || offset0 < 100 || offset0 + width * height > buf.byteLength) return null;
+  const indices = new Uint8Array(buf, offset0, width * height);
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < indices.length; i++) {
+    const c = indices[i]!;
+    pixels[i * 4] = palette[c * 3]!;
+    pixels[i * 4 + 1] = palette[c * 3 + 1]!;
+    pixels[i * 4 + 2] = palette[c * 3 + 2]!;
+    pixels[i * 4 + 3] = c === 255 ? 0 : 255;
+  }
+  return { width, height, pixels };
+}
+
+/** The 256-color palette at the end of an 8-bit PCX file (Quake 2's pics/colormap.pcx). */
+export function pcxPalette(buf: ArrayBuffer): Uint8Array | null {
+  const b = new Uint8Array(buf);
+  if (b.length < 128 + 769 || b[0] !== 0x0a || b[3] !== 8) return null;
+  if (b[b.length - 769] !== 0x0c) return null;
+  return b.slice(b.length - 768);
+}

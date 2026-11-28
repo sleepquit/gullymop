@@ -88,6 +88,9 @@ async function refreshResources(): Promise<void> {
     S.logMessage("info", `Loaded ${wads.textures} textures from ${wads.wads} WAD file${wads.wads === 1 ? "" : "s"}.`);
     if (wads.needsPalette) S.logMessage("warn", "Quake WADs need gfx/palette.lmp (from the game's pak0.pak or folder) for their colors; showing them in gray.");
   }
+  if (vfs.find(/\.wal$/i).length > 0 && vfs.find(/(^|\/)pics\/colormap\.pcx$/i).length === 0) {
+    S.logMessage("warn", "Quake 2 .wal textures need pics/colormap.pcx (from the game's pak0.pak) for their colors; showing them in gray.");
+  }
   S.textureVersion.value++;
 
   const cfgPath = vfs.find(/(^|\/)gameconfig\.cfg$/i)[0];
@@ -810,8 +813,7 @@ export async function exportBundle(): Promise<void> {
     entries.push({ name: `${name}/textures/${tex}.${ext}`, data: new Uint8Array(await file.arrayBuffer()) });
   }
   for (const f of vfs.find(/(^|\/)(gameconfig\.cfg|[^/]+\.(fgd|def|ent))$/i)) {
-    const file = vfs.entries().find((e) => e.path === f)?.file;
-    if (file) entries.push({ name: `${name}/${basename(f)}`, data: new Uint8Array(await file.arrayBuffer()) });
+    entries.push({ name: `${name}/${basename(f)}`, data: new Uint8Array(await vfs.readBuffer(f)) });
   }
   const blob = new Blob([makeZip(entries) as Uint8Array<ArrayBuffer>], { type: "application/zip" });
   const a = document.createElement("a");

@@ -81,3 +81,70 @@ export function makeZip(entries: ZipEntry[], when = new Date()): Uint8Array {
   }
   return out;
 }
+
+// ---- reading (for .pk3 game archives) -------------------------------------------------------------
+
+export interface ZipDirEntry {
+  name: string;
+  /** Offset of the local header in the archive. */
+  offset: number;
+  compressedSize: number;
+  size: number;
+  /** 0 stored, 8 deflate; others are not supported. */
+  method: number;
+}
+
+/**
+ * Reads a ZIP archive's central directory, reading only the end of the file
+ * and the directory itself (game archives can be hundreds of megabytes).
+ * Returns null when it is not a ZIP. ZIP64 archives are not supported.
+ */
+export async function readZipDirectory(file: Blob): Promise<ZipDirEntry[] | null> {
+  const tailSize = Math.min(file.size, 65_557);
+  const tail = new DataView(await file.slice(file.size - tailSize).arrayBuffer());
+  let eocd = -1;
+  for (let i = tail.byteLength - 22; i >= 0; i--) {
+    if (tail.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return null;
+  const count = tail.getUint16(eocd + 10, true);
+  const dirSize = tail.getUint32(eocd + 12, true);
+  const dirOffset = tail.getUint32(eocd + 16, true);
+  if (dirOffset === 0xffffffff || dirOffset + dirSize > file.size) return null;
+  const dir = new DataView(await file.slice(dirOffset, dirOffset + dirSize).arrayBuffer());
+  const utf8 = new TextDecoder("utf-8");
+  const latin1 = new TextDecoder("latin1");
+  const out: ZipDirEntry[] = [];
+  let p = 0;
+  for (let n = 0; n < count && p + 46 <= dir.byteLength; n++) {
+    if (dir.getUint32(p, true) !== 0x02014b50) break;
+    const flags = dir.getUint16(p + 8, true);
+    const method = dir.getUint16(p + 10, true);
+    const compressedSize = dir.getUint32(p + 20, true);
+    const size = dir.getUint32(p + 24, true);
+    const nameLen = dir.getUint16(p + 28, true);
+    const extraLen = dir.getUint16(p + 30, true);
+    const commentLen = dir.getUint16(p + 32, true);
+    const offset = dir.getUint32(p + 42, true);
+    const raw = new Uint8Array(dir.buffer, dir.byteOffset + p + 46, nameLen);
+    const name = (flags & 0x0800 ? utf8 : latin1).decode(raw).replace(/\\/g, "/");
+    p += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/") || (method !== 0 && method !== 8)) continue;
+    out.push({ name, offset, compressedSize, size, method });
+  }
+  return out;
+}
+
+/** Reads one entry's bytes (inflating it if needed). */
+export async function readZipEntry(file: Blob, e: ZipDirEntry): Promise<Blob> {
+  const head = new DataView(await file.slice(e.offset, e.offset + 30).arrayBuffer());
+  if (head.getUint32(0, true) !== 0x04034b50) throw new Error("Damaged archive");
+  const start = e.offset + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+  const data = file.slice(start, start + e.compressedSize);
+  if (e.method === 0) return data;
+  const stream = data.stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Response(stream).blob();
+}
