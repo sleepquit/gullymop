@@ -1,6 +1,8 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 import { WebSocket } from "ws";
 import { WebsocketProvider } from "y-websocket";
@@ -291,5 +293,81 @@ describe("persistence and expiry", () => {
     await createRoom();
     const [room] = (await api("GET", "/api/rooms")).body.rooms;
     expect(room.expiresAt - room.lastActivity).toBe(7 * 86_400_000);
+  });
+});
+
+describe("chat", () => {
+  async function chatter(roomId: string, name: string, spectate = false) {
+    const clientId = `chat-${Math.random().toString(36).slice(2, 12)}`;
+    const res = await api("POST", `/api/rooms/${roomId}/join`, { name, clientId, spectate });
+    expect(res.status).toBe(200);
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws/${roomId}?ticket=${encodeURIComponent(res.body.ticket)}`);
+    ws.binaryType = "arraybuffer";
+    const received: any[] = [];
+    ws.on("message", (data: ArrayBuffer) => {
+      const dec = decoding.createDecoder(new Uint8Array(data));
+      if (decoding.readVarUint(dec) === 2) received.push(JSON.parse(decoding.readVarString(dec)));
+    });
+    await new Promise((resolve, reject) => {
+      ws.once("open", resolve);
+      ws.once("error", reject);
+    });
+    const say = (text: string): void => {
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, 2);
+      encoding.writeVarString(enc, text);
+      ws.send(encoding.toUint8Array(enc));
+    };
+    return { ws, received, say, clientId };
+  }
+
+  it("delivers messages to everyone in the room with the sender's ticket name", async () => {
+    const { room } = await createRoom();
+    const a = await chatter(room.id, "Alice");
+    const b = await chatter(room.id, "Bob");
+    a.say("  hello there  ");
+    await waitFor(() => a.received.length > 0 && b.received.length > 0);
+    expect(b.received[0]).toMatchObject({ t: "msg", message: { name: "Alice", text: "hello there", clientId: a.clientId } });
+    expect(a.received[0].message.id).toBe(b.received[0].message.id);
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it("lets spectators chat, ignores empty text, and caps length", async () => {
+    const { room } = await createRoom();
+    const a = await chatter(room.id, "Alice");
+    const s = await chatter(room.id, "Watcher", true);
+    s.say("   ");
+    s.say("x".repeat(5000));
+    await waitFor(() => a.received.length > 0);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(a.received).toHaveLength(1);
+    expect(a.received[0].message.text).toHaveLength(500);
+    expect(a.received[0].message.name).toBe("Watcher");
+    a.ws.close();
+    s.ws.close();
+  });
+
+  it("sends history to late joiners, rate limits, and keeps chat across a restart", async () => {
+    const { room } = await createRoom();
+    const a = await chatter(room.id, "Alice");
+    for (let i = 0; i < 10; i++) a.say(`m${i}`);
+    await waitFor(() => a.received.length >= 6);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(a.received).toHaveLength(6);
+
+    const late = await chatter(room.id, "Late");
+    await waitFor(() => late.received.length > 0);
+    expect(late.received[0].t).toBe("history");
+    expect(late.received[0].messages.map((m: any) => m.text)).toEqual(["m0", "m1", "m2", "m3", "m4", "m5"]);
+    a.ws.close();
+    late.ws.close();
+
+    await server.close();
+    server = await startIn(dir);
+    const again = await chatter(room.id, "Again");
+    await waitFor(() => again.received.length > 0);
+    expect(again.received[0].messages).toHaveLength(6);
+    again.ws.close();
   });
 });

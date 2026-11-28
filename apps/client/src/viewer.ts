@@ -13,6 +13,8 @@ import type { TextureLibrary } from "./textures";
 export interface PickResult {
   entityId: string;
   brushId?: string;
+  /** World position of the hit. */
+  point?: Vec3;
 }
 
 export interface GhostPeer {
@@ -199,6 +201,13 @@ export class MapViewer {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.screenSpacePanning = true;
+    // Left drag orbits, middle drag pans, right drag looks around (see mouselook).
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.PAN,
+      RIGHT: -1 as unknown as THREE.MOUSE,
+    };
+    this.setupMouselook();
 
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
@@ -211,6 +220,57 @@ export class MapViewer {
     window.addEventListener("blur", () => this.keys.clear());
 
     this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /** Holding the right mouse button turns the camera in place, like a first-person view. */
+  private setupMouselook(): void {
+    const el = this.renderer.domElement;
+    let look: { x: number; y: number } | null = null;
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 2) return;
+      look = { x: e.clientX, y: e.clientY };
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!look) return;
+      const dx = e.clientX - look.x;
+      const dy = e.clientY - look.y;
+      look = { x: e.clientX, y: e.clientY };
+      const forward = new THREE.Vector3();
+      this.camera.getWorldDirection(forward);
+      const distance = Math.max(100, this.camera.position.distanceTo(this.controls.target));
+      let yaw = Math.atan2(forward.y, forward.x) - dx * 0.0035;
+      const pitch = Math.max(-1.5, Math.min(1.5, Math.asin(Math.max(-1, Math.min(1, forward.z))) - dy * 0.0035));
+      yaw = ((yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      const dir = new THREE.Vector3(Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch));
+      this.controls.target.copy(this.camera.position).addScaledVector(dir, distance);
+      this.camera.lookAt(this.controls.target);
+    });
+    const end = (e: PointerEvent): void => {
+      if (e.button !== 2) return;
+      look = null;
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  }
+
+  /** Where a screen position meets a plane through `point` with the given normal. */
+  pointOnPlane(clientX: number, clientY: number, normal: Vec3, point: Vec3): Vec3 | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -(((clientY - rect.top) / rect.height) * 2 - 1));
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(...normal), new THREE.Vector3(...point));
+    const out = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(plane, out) ? [out.x, out.y, out.z] : null;
+  }
+
+  /** Direction from the camera, for building vertical drag planes. */
+  cameraDirection(): Vec3 {
+    const d = new THREE.Vector3();
+    this.camera.getWorldDirection(d);
+    return [d.x, d.y, d.z];
   }
 
   private typing(e: KeyboardEvent): boolean {
@@ -422,10 +482,11 @@ export class MapViewer {
       const owners = hit.object.userData["owners"] as Array<{ entityId: string; brushId: string }> | undefined;
       if (owners && hit.faceIndex != null) {
         const owner = owners[hit.faceIndex];
-        if (owner) return { entityId: owner.entityId, brushId: owner.brushId };
+        const point: Vec3 = [hit.point.x, hit.point.y, hit.point.z];
+        if (owner) return { entityId: owner.entityId, brushId: owner.brushId, point };
       }
       const entityId = hit.object.userData["entityId"] as string | undefined;
-      if (entityId) return { entityId };
+      if (entityId) return { entityId, point: [hit.point.x, hit.point.y, hit.point.z] };
     }
     return null;
   }

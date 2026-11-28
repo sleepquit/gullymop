@@ -80,10 +80,16 @@
               <button id="copy-link">Copy link</button>
               <button id="leave">Leave</button>
             </div>
+            <div id="chat">
+              <ul id="chat-log"></ul>
+              <form id="chat-form">
+                <input id="chat-input" type="text" maxlength="500" placeholder="Say something…" autocomplete="off" />
+              </form>
+            </div>
             <p id="expiry-note" class="hint"></p>
             <div id="inspector"></div>
             <p class="hint">
-              Click to select (Shift adds). Arrows move on the grid (8 units; Alt = 1, Ctrl = 64),
+              Click to select (Shift adds). Drag a selection to move it (Alt drags up and down, Ctrl snaps to 64, Shift to 1). Arrows move on the grid (8 units; Alt = 1, Ctrl = 64),
               Page Up/Down moves up and down, Delete removes, Ctrl+Z undoes.
             </p>
           </div>
@@ -107,7 +113,7 @@
         </details>
 
         <footer>
-          Orbit: drag · Pan: right-drag · Zoom: wheel · Fly: W A S D, Q/E down/up, Shift faster
+          Orbit: drag · Look: right-drag · Pan: middle-drag · Zoom: wheel · Fly: W A S D, Q/E down/up, Shift faster
         </footer>
       </aside>
 

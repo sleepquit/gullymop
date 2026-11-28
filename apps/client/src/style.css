@@ -346,3 +346,37 @@ button.small {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+#chat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#chat-log {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  height: 150px;
+  overflow-y: auto;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+#chat-log li {
+  overflow-wrap: anywhere;
+}
+#chat-log .who {
+  font-weight: 600;
+  margin-right: 5px;
+}
+#chat-log .sys {
+  color: var(--muted);
+  font-style: italic;
+}
+#chat-input {
+  width: 100%;
+}

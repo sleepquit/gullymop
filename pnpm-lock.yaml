@@ -16,6 +16,9 @@ importers:
       '@gullymop/mapcore':
         specifier: workspace:*
         version: link:../../packages/mapcore
+      lib0:
+        specifier: ^0.2.99
+        version: 0.2.120
       three:
         specifier: ^0.180.0
         version: 0.180.0

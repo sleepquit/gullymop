@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +9,17 @@ import { INIT_ORIGIN, createStarterMap, initDocFromMap, toMapDoc } from "@gullym
 import { parseMap } from "@gullymop/mapcore";
 import type { ServerConfig } from "./config";
 import { hashPassword, hashToken, newToken, verifyPassword, type Role } from "./security";
+
+export interface ChatMessage {
+  id: string;
+  at: number;
+  clientId: string;
+  name: string;
+  text: string;
+}
+
+export const CHAT_MAX_LENGTH = 500;
+export const CHAT_HISTORY = 200;
 
 export interface RoomMeta {
   id: string;
@@ -21,6 +33,8 @@ export interface RoomMeta {
   ownerKeyHash: string;
   /** Pinned rooms never expire (set by admins; admin tooling comes later). */
   pinned: boolean;
+  /** Recent chat, newest last. */
+  chat?: ChatMessage[];
 }
 
 export interface ConnInfo {
@@ -74,6 +88,17 @@ export class Room {
     const ids = new Set<string>();
     for (const c of this.conns.values()) if (c.role === "spectator") ids.add(c.clientId);
     return ids.size;
+  }
+
+  /** Stores a chat message (trimmed, capped history) and returns it, or null if empty. */
+  addChat(clientId: string, name: string, text: string): ChatMessage | null {
+    const clean = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, CHAT_MAX_LENGTH);
+    if (!clean) return null;
+    const message: ChatMessage = { id: randomUUID(), at: Date.now(), clientId, name, text: clean };
+    const chat = (this.meta.chat ??= []);
+    chat.push(message);
+    if (chat.length > CHAT_HISTORY) chat.splice(0, chat.length - CHAT_HISTORY);
+    return message;
   }
 
   hasFreeSeat(clientId: string): boolean {

@@ -12,6 +12,8 @@ import type { ConnInfo, Room } from "./rooms";
  */
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
+/** Custom: chat. Client to server is a plain string; server to client is JSON. */
+const MESSAGE_CHAT = 2;
 
 const wired = new WeakSet<Room>();
 
@@ -60,6 +62,13 @@ function wireRoom(room: Room): void {
   );
 }
 
+function chatFrame(payload: unknown): Uint8Array {
+  const enc = encoding.createEncoder();
+  encoding.writeVarUint(enc, MESSAGE_CHAT);
+  encoding.writeVarString(enc, JSON.stringify(payload));
+  return encoding.toUint8Array(enc);
+}
+
 function toBytes(data: unknown): Uint8Array {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (Array.isArray(data)) return new Uint8Array(Buffer.concat(data as Buffer[]));
@@ -85,6 +94,9 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
   }, 30_000);
   ping.unref();
 
+  // At most 6 chat messages per 10 seconds per connection.
+  const chatTimes: number[] = [];
+
   ws.on("message", (data) => {
     try {
       const decoder = decoding.createDecoder(toBytes(data));
@@ -100,6 +112,17 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
         } else if (info.role === "editor") {
           if (syncType === syncProtocol.messageYjsSyncStep2) syncProtocol.readSyncStep2(decoder, room.doc, ws);
           else if (syncType === syncProtocol.messageYjsUpdate) syncProtocol.readUpdate(decoder, room.doc, ws);
+        }
+      } else if (type === MESSAGE_CHAT) {
+        const text = decoding.readVarString(decoder);
+        const now = Date.now();
+        while (chatTimes.length && now - chatTimes[0]! > 10_000) chatTimes.shift();
+        if (chatTimes.length >= 6) return;
+        chatTimes.push(now);
+        const message = room.addChat(info.clientId, info.name, text);
+        if (message) {
+          broadcast(room, chatFrame({ t: "msg", message }));
+          onActivity();
         }
       } else if (type === MESSAGE_AWARENESS) {
         awarenessProtocol.applyAwarenessUpdate(room.awareness, decoding.readVarUint8Array(decoder), ws);
@@ -121,6 +144,8 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
   encoding.writeVarUint(hello, MESSAGE_SYNC);
   syncProtocol.writeSyncStep1(hello, room.doc);
   send(ws, encoding.toUint8Array(hello));
+
+  if (room.meta.chat?.length) send(ws, chatFrame({ t: "history", messages: room.meta.chat }));
 
   const states = room.awareness.getStates();
   if (states.size > 0) {

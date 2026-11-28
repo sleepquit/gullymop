@@ -118,6 +118,6 @@ metadata, size limits), blobs served with `nosniff`.
 | 0 | `mapcore`: parse/serialize Valve and Standard, lossless round-trip (done) |
 | 1 | Brush geometry, FGD and GameConfig parsing, read-only 3D viewer (done) |
 | 2 | Single-user editor: create/move/rotate/scale, textures, entities, layers, groups |
-| 3 | Multiplayer: sync, rooms, presence, per-user undo (vertical slice done); chat still to do |
+| 3 | Multiplayer: sync, rooms, presence, per-user undo and chat (done) |
 | 4 | History and checkpoints, texture uploads and replace, export bundles |
 | 5 | Admin, public maps, clip/vertex/CSG tools, linked groups, comments |

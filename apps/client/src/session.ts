@@ -1,3 +1,5 @@
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import {
@@ -46,6 +48,16 @@ export function tabClientId(): string {
   }
 }
 
+export interface ChatMessage {
+  id: string;
+  at: number;
+  clientId: string;
+  name: string;
+  text: string;
+}
+
+const MESSAGE_CHAT = 2;
+
 export type ConnectionState = "connecting" | "connected" | "disconnected";
 
 export class Session {
@@ -59,6 +71,8 @@ export class Session {
   onDoc: (() => void) | undefined;
   onPeers: (() => void) | undefined;
   onState: (() => void) | undefined;
+  onChat: ((fresh: ChatMessage[]) => void) | undefined;
+  chat: ChatMessage[] = [];
 
   private provider: WebsocketProvider;
   private presence: PresenceState;
@@ -88,6 +102,16 @@ export class Session {
       this.onDoc?.();
       this.onState?.();
     });
+    this.provider.messageHandlers[MESSAGE_CHAT] = (_enc, decoder) => {
+      const data = JSON.parse(decoding.readVarString(decoder)) as
+        | { t: "history"; messages: ChatMessage[] }
+        | { t: "msg"; message: ChatMessage };
+      const fresh = data.t === "history" ? data.messages : [data.message];
+      const known = new Set(this.chat.map((m) => m.id));
+      const added = fresh.filter((m) => !known.has(m.id));
+      this.chat = [...this.chat, ...added].slice(-200);
+      if (added.length > 0) this.onChat?.(added);
+    };
     this.provider.awareness.on("change", () => this.onPeers?.());
     this.doc.on("update", () => this.onDoc?.());
   }
@@ -146,6 +170,17 @@ export class Session {
       });
     }
     return out;
+  }
+
+  /** Sends a chat line. Returns false if the connection is down. */
+  sendChat(text: string): boolean {
+    const ws = this.provider.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, MESSAGE_CHAT);
+    encoding.writeVarString(enc, text);
+    ws.send(encoding.toUint8Array(enc));
+    return true;
   }
 
   leave(): void {

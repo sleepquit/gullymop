@@ -32,7 +32,7 @@ import {
   selectionTarget,
   type Selection,
 } from "./selection";
-import { Session } from "./session";
+import { Session, colorFor, type ChatMessage } from "./session";
 import { buildScene, collectTextureNames, type BuiltScene } from "./meshbuild";
 import { TextureLibrary } from "./textures";
 import { MapViewer } from "./viewer";
@@ -563,6 +563,29 @@ function peerRow(color: string, name: string, note: string): HTMLLIElement {
   return item;
 }
 
+function appendChat(messages: ChatMessage[]): void {
+  const log = $("chat-log");
+  const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
+  for (const m of messages) {
+    const who = span("who", m.name);
+    who.style.color = colorFor(m.clientId);
+    const item = li("", who, document.createTextNode(m.text));
+    item.title = new Date(m.at).toLocaleTimeString();
+    log.append(item);
+  }
+  while (log.childElementCount > 200) log.firstElementChild?.remove();
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+
+$("chat-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $<HTMLInputElement>("chat-input");
+  const text = input.value.trim();
+  if (!text || !session) return;
+  if (session.sendChat(text)) input.value = "";
+  else appendChat([{ id: `local-${Date.now()}`, at: Date.now(), clientId: "", name: "(offline)", text: "Not sent: reconnecting…" }]);
+});
+
 function renderRoomStatus(): void {
   const inRoom = session !== undefined;
   $("lobby").classList.toggle("hidden", inRoom);
@@ -592,6 +615,8 @@ async function joinRoomById(id: string, password: string | undefined, spectate =
     joined.onDoc = queueRebuild;
     joined.onPeers = updatePeers;
     joined.onState = renderRoomStatus;
+    $("chat-log").replaceChildren();
+    joined.onChat = appendChat;
     viewer.onCameraChange = (pos, dir) => session?.setCamera(pos, dir);
     history.replaceState(null, "", `#room=${id}`);
     renderRoomStatus();
@@ -799,13 +824,100 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// Click (without dragging) selects.
+// Click selects; dragging a selected thing moves it on the grid.
 {
   const el = viewer.renderer.domElement;
-  let down: { x: number; y: number; button: number } | null = null;
-  el.addEventListener("pointerdown", (e) => {
-    down = { x: e.clientX, y: e.clientY, button: e.button };
+  const stage = el.parentElement!;
+  interface Drag {
+    plane: { normal: [number, number, number]; point: [number, number, number] };
+    start: [number, number, number];
+    applied: [number, number, number];
+    moved: boolean;
+  }
+  let down: { x: number; y: number; button: number; shift: boolean } | null = null;
+  let drag: Drag | null = null;
+
+  const isSelected = (hit: { entityId: string; brushId?: string | undefined }): boolean => {
+    if (!currentDoc) return false;
+    const t = selectionTarget(currentDoc, hit);
+    return t.kind === "brush" ? selection.brushes.has(t.id) : selection.entities.has(t.id);
+  };
+
+  const snap = (v: number, step: number): number => Math.round(v / step) * step;
+
+  // Capture phase on the parent so we run before the orbit controls see the press.
+  stage.addEventListener(
+    "pointerdown",
+    (e) => {
+      down = { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey };
+      drag = null;
+      if (e.button !== 0 || e.shiftKey || !canEdit() || !currentDoc) return;
+      const hit = viewer.pick(e.clientX, e.clientY);
+      if (!hit?.point) return;
+      if (!isSelected(hit)) {
+        const target = selectionTarget(currentDoc, hit);
+        setSelection(
+          target.kind === "brush"
+            ? { entities: new Set(), brushes: new Set([target.id]) }
+            : { entities: new Set([target.id]), brushes: new Set() },
+        );
+      }
+      // Horizontal plane through the hit; hold Alt to slide up and down instead.
+      const vertical = e.altKey;
+      const [fx, fy] = viewer.horizontalForward();
+      drag = {
+        plane: { normal: vertical ? [-fx, -fy, 0] : [0, 0, 1], point: hit.point },
+        start: hit.point,
+        applied: [0, 0, 0],
+        moved: false,
+      };
+      viewer.controls.enabled = false;
+    },
+    true,
+  );
+
+  window.addEventListener("pointermove", (e) => {
+    if (!drag || !session || !currentDoc || (e.buttons & 1) === 0) return;
+    const p = viewer.pointOnPlane(e.clientX, e.clientY, drag.plane.normal, drag.plane.point);
+    if (!p) return;
+    const step = e.ctrlKey || e.metaKey ? GRID * 8 : e.shiftKey ? 1 : GRID;
+    const vertical = drag.plane.normal[2] === 0;
+    const raw: [number, number, number] = [p[0] - drag.start[0], p[1] - drag.start[1], p[2] - drag.start[2]];
+    const target: [number, number, number] = vertical
+      ? [0, 0, snap(raw[2], step)]
+      : [snap(raw[0], step), snap(raw[1], step), 0];
+    const delta: [number, number, number] = [
+      target[0] - drag.applied[0],
+      target[1] - drag.applied[1],
+      target[2] - drag.applied[2],
+    ];
+    if (delta[0] === 0 && delta[1] === 0 && delta[2] === 0) return;
+    if (!drag.moved) {
+      // The whole drag becomes one undo step.
+      session.undo.stopCapturing();
+      session.undo.captureTimeout = 3_600_000;
+      drag.moved = true;
+    }
+    drag.applied = target;
+    const { entityIds, brushIds } = movableIds(currentDoc, selection);
+    if (entityIds.length) moveEntities(session.doc, entityIds, delta);
+    if (brushIds.length) moveBrushes(session.doc, brushIds, delta);
   });
+
+  const endDrag = (): void => {
+    if (!drag) return;
+    if (drag.moved && session) {
+      session.undo.stopCapturing();
+      session.undo.captureTimeout = 400;
+    }
+    viewer.controls.enabled = true;
+    // A drag that moved something must not also count as a click.
+    if (drag.moved) down = null;
+    drag = null;
+  };
+  window.addEventListener("pointerup", endDrag, true);
+  window.addEventListener("pointercancel", endDrag, true);
+
   el.addEventListener("pointerup", (e) => {
     const d = down;
     down = null;
