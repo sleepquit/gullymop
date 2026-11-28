@@ -2,6 +2,42 @@
 
 Decisions made so far. Items marked **open** are undecided.
 
+## Where the implementation differs from the plan below
+
+The sections below are the original design. What was actually built, and where
+it chose a simpler path:
+
+- **Storage:** plain files under `data/` (room metadata as JSON, the Yjs state as
+  a binary file, checkpoints as gzipped JSON, textures in a content-addressed
+  `blobs/` folder, admins in `admins.json`). No SQLite or Postgres. Fine for one
+  small server; revisit if rooms or history grow.
+- **Sync:** Yjs with the y-websocket wire protocol implemented by hand. Chat is
+  a custom message type on the same socket, with the last 200 messages kept in
+  the room's metadata. Presence uses Yjs awareness.
+- **Texture manifest:** `name -> {hash, ext, bytes, by, at}` in the synced
+  document. No width, height or average color yet (the client reads sizes from
+  the decoded image). Replacing a texture just repoints its name; there is no
+  prompt about changed dimensions and no "link to local file" watcher.
+- **Texture resolver order:** room uploads, then the user's local folder, then
+  a placeholder. No local cache layer, no P2P.
+- **History:** checkpoints store the whole map (with ids) and the texture list.
+  Automatic ones every 10 minutes while changing and when a room empties (newest
+  20 kept); up to 30 manual ones. The diff is by id and groups changes per
+  entity. Restores are ordinary undoable edits. There is no thinning over time,
+  no timeline overlay, no "revert by person" and no "recently deleted" panel.
+- **Public maps:** a live view of the room's current map, not a published
+  snapshot. Owner or admin toggles it; the license list is fixed (view only,
+  CC0, CC BY, BY-SA, BY-NC, BY-NC-SA). Downloads carry a license comment header.
+  There are no thumbnails, search or report button.
+- **Admin:** "persist" and "pin" are the same thing (`pinned`). Persisted rooms
+  do not thin their history (there is no thinning yet).
+- **Room names are unique** (case and spacing ignored); not in the original plan.
+- **Tickets:** passwords use scrypt; the join ticket lasts 12 hours. Seats are
+  freed as soon as the connection drops (no 2-minute hold).
+- **Editor:** brushes and entities can be selected, moved (drag, arrows), added
+  (boxes), deleted, and entity properties edited. Resize, rotate, clip, vertex
+  and face tools, layers and groups editing, and 2D views are not built.
+
 ## Scope and principles
 
 1. The `.map` file is the source of truth you can always leave with. Import
@@ -117,7 +153,7 @@ metadata, size limits), blobs served with `nosniff`.
 |---|---|
 | 0 | `mapcore`: parse/serialize Valve and Standard, lossless round-trip (done) |
 | 1 | Brush geometry, FGD and GameConfig parsing, read-only 3D viewer (done) |
-| 2 | Single-user editor: create/move/rotate/scale, textures, entities, layers, groups |
+| 2 | Editor tools: create/move (basic, done); rotate/scale/resize, face and texture tools, entity palette, layers, groups (open) |
 | 3 | Multiplayer: sync, rooms, presence, per-user undo and chat (done) |
 | 4 | Texture uploads and replace, history and checkpoints (done); export bundles |
 | 5 | Admin and persist, public maps (done); clip/vertex/CSG tools, linked groups, comments |
