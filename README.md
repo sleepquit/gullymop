@@ -5,14 +5,13 @@ in [TrenchBroom](https://trenchbroom.github.io/). Think "Google Sheets for
 TrenchBroom": several people in one room, editing the same map at once, with
 the `.map` file as the format you can always take away.
 
-> **Status: working prototype.** Rooms, live multi-user editing of brushes and
-> entities, presence, chat, texture upload, version history, admin tools and
-> public maps all work. The editor now has TrenchBroom's layout and controls:
-> a 3D view plus top, front and side views, a menu bar and toolbar, the Map,
-> Entity and Face inspectors, and TrenchBroom's default shortcuts. You can
-> draw, move, duplicate, copy and paste brushes, place entities and edit their
-> properties. TrenchBroom's modal tools (clip, vertex, rotate, scale and so on)
-> are not built yet. See [TODO.md](TODO.md) for what is next.
+> **Status: first release candidate.** Rooms, live multi-user editing,
+> presence, chat, texture upload, version history, admin tools and public
+> maps all work, and the editor has TrenchBroom's layout, controls and tools:
+> a 3D view plus top, front and side views, drawing, moving, extruding,
+> clipping, vertex editing, rotate, scale and shear, CSG, face texturing,
+> layers and groups, all on TrenchBroom's default shortcuts. See
+> [TODO.md](TODO.md) for what is still missing.
 
 ![Two people editing the demo map](docs/screenshots/editor.png)
 
@@ -86,55 +85,98 @@ This Map* shares it.
 ### The editor
 
 The window is laid out like TrenchBroom's: a menu bar and a toolbar on top,
-the map views in the middle, the **inspector** on the right (Map, Entity, Face
-and Room tabs; Ctrl+1/2/3, and Ctrl+6 for Room), the **info panel** at the
-bottom (Chat, Console, Issues; Ctrl+4 shows or hides it, Ctrl+5 the
-inspector), and a status bar. The dividers can be dragged. *Help › Keyboard
-Shortcuts* (F1) lists every binding.
+an info bar with the active tool's options, the map views, the **inspector**
+(Map, Entity, Face and Room tabs; Ctrl+1/2/3, and Ctrl+6 for Room), the
+**info panel** at the bottom (Chat, Console, Issues; Ctrl+4 shows or hides it,
+Ctrl+5 the inspector), and a status bar. *Help › Keyboard Shortcuts* (F1)
+lists every binding.
+
+Gullymop's own touches, all in *File › Preferences* (Ctrl+,):
+- The toolbar is **centered**; choose *Aligned left* for TrenchBroom's layout
+  (or right click the toolbar).
+- Each inspector tab can sit in a **left or right dock**: all left, all right,
+  or some on each side. Use the arrow button by the tabs, right click a tab,
+  or Preferences.
+- Mouse look sensitivity and inversion, field of view, wheel toward cursor,
+  and **rebindable shortcuts** (with conflict handling and reset).
 
 **Views.** A 3D view and the top (XY), front (XZ) and side (YZ) views. *View
 › Layout* picks one to four views; Space cycles the view that can change, and
 Ctrl+Space maximizes the view under the mouse. The 2D views share one zoom
 and pan together along shared axes. The keyboard talks to the view under the
-mouse (highlighted), as in TrenchBroom.
+mouse (highlighted), as in TrenchBroom. Views only redraw when something
+changes.
 
 **Camera** (TrenchBroom's controls). 3D: right drag looks around, Alt + right
 drag orbits the point you clicked, middle drag pans, the wheel moves forward
 and back, W A S D fly with Q up and X down (Shift faster), and the wheel with
 the right button held changes fly speed. 2D: right or middle drag pans, the
 wheel zooms at the cursor. Ctrl+U focuses on the selection; Ctrl+Shift+U
-frames the whole map.
+frames the whole map. A right click without dragging opens a context menu.
 
 **Selecting.** Click selects; Ctrl+click adds or removes; clicking empty space
 deselects; Ctrl + drag paint-selects. In 2D views the smallest object under the
-cursor wins, so you can pick things behind others. Double click a brush of an
-entity to select the entity. Ctrl+A selects all, Ctrl+Shift+A deselects,
-Ctrl+Alt+A inverts, Ctrl+B selects siblings. Esc cancels a drag or deselects.
+cursor wins. Double click a brush of an entity to select the entity. Ctrl+A
+selects all, Ctrl+Shift+A deselects, Ctrl+Alt+A inverts, Ctrl+B selects
+siblings; *Select › Touching / Inside / Tall* use the selected brushes as a
+volume. Esc cancels a drag, then the tool, then the selection.
 
 **Editing** (in a room; spectators and local maps are read only).
-- *Draw a brush:* with nothing selected, left drag in empty space. In 3D it is
-  drawn on the floor under the cursor, one grid step tall (Shift for a square);
-  in 2D its depth comes from the last selection. It gets the current texture
-  (Face tab).
-- *Move:* drag a selected object (3D: on the floor plane, Alt for up and down;
-  Shift keeps to one axis), or use the arrow keys and Page Up/Down. Moves snap
-  to the grid. Ctrl + drag or Ctrl + arrow duplicates and moves. Texture lock
-  is on.
+- *Draw a brush:* with nothing selected, left drag in empty space (3D: on the
+  floor under the cursor, one grid step tall; 2D: depth from the last
+  selection). It gets the current texture and goes into the current layer.
+- *Move:* drag a selected object (3D: Alt for up and down; Shift keeps to one
+  axis), arrow keys and Page Up/Down, or *Move by* in the info bar. Ctrl +
+  drag or Ctrl + arrow duplicates and moves. Texture lock is on.
+- *Extrude:* Shift + drag a face of a selected brush (the face under the
+  cursor is outlined in yellow; in 2D, the edge nearest the cursor).
+- *Flip and turn:* Ctrl+F and Ctrl+Alt+F mirror; Alt + arrows and Alt + Page
+  Up/Down turn by 90° (roll, yaw, pitch).
+- *Tools* (toolbar or keys; Shift+Esc leaves a tool):
+  - **Brush (B):** click points on faces or in 2D, Enter builds their convex hull.
+  - **Clip (C):** two points in a 2D view or three on faces in 3D; green shows
+    what is kept; Ctrl+Enter switches side (one, the other, both), Enter clips.
+  - **Vertex (V), Edge (E), Face (F):** drag the handles (Ctrl or Shift + click
+    picks several); corners snap to the grid; a move that would cave the brush
+    in is refused.
+  - **Rotate (R):** drag in a 2D view (15° steps, Shift 1°) about the center
+    handle, which you can drag; or set an angle and axis in the info bar.
+  - **Scale (T)** and **Shear (G):** drag the box handles in a 2D view.
+- *CSG (Edit › CSG):* Ctrl+J convex merge, Ctrl+K subtract (from every visible
+  brush the selection touches), Ctrl+Shift+K hollow (walls one grid step
+  thick), Ctrl+L intersect. New faces take the texture of a face on the same
+  plane, else the current texture.
 - *Grid:* 1–9 set 1 to 256, + and − step, 0 shows or hides the grid, Alt+0
   toggles snapping, Ctrl + Alt + wheel changes it too.
 - Ctrl+D duplicates in place; Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste as
-  `.map` text (so you can paste between rooms, and to and from TrenchBroom);
-  Ctrl+Alt+V pastes at the original position; Delete removes; Ctrl+Z and
-  Ctrl+Shift+Z undo and redo only your own edits. Ctrl+S downloads the `.map`.
+  `.map` text (between rooms, and to and from TrenchBroom); Ctrl+V pastes under
+  the mouse, Ctrl+Alt+V at the original position; Delete removes; Ctrl+Z and
+  Ctrl+Shift+Z undo and redo only your own edits; Ctrl+S downloads the `.map`.
+- *Faces and textures:* Shift + click selects faces in 3D (Ctrl adds; Shift +
+  double click takes the whole brush). The Face tab edits offset, scale and
+  angle (spin buttons use TrenchBroom's steps; mixed values show "multi"), with
+  Reset (Shift+R), Face align (Alt+Shift+R), Fit and Flip. With faces selected,
+  arrows move textures and Page Up/Down turn them (Shift coarse, Ctrl fine),
+  and Alt + click copies the selected face's texture and alignment onto
+  another face. Clicking a texture in the browser applies it to the selection
+  and makes it current. *Edit › Texture › Replace Texture* swaps one for
+  another.
 - *Entities:* the Entity tab shows the selected entity's properties (the
-  worldspawn when nothing is selected), with the FGD's other keys and defaults
-  listed in italics and choice lists as drop-downs. Add and remove keys there.
-  The entity browser lists the FGD's classes: drag a point entity into a view
-  to place it, or double click to place it where the 3D view looks; for a
-  brush class, select brushes and double click to make them that entity.
-- *Textures:* the Face tab's browser shows the textures used in the map, the
-  room's uploads or your own folder. Click to make one current; double click
-  (or *Apply to selection*) to put it on the selected brushes.
+  worldspawn when nothing is selected) with the FGD's other keys listed in
+  italics, choices as drop-downs, spawnflags as checkboxes and colors with a
+  picker. The entity browser places point entities (drag into a view, or double
+  click) and makes brush entities from the selected brushes.
+- *Layers and groups:* the Map tab lists layers: click one to make it current
+  (new things go there), right click or ⋯ to rename, lock (shared), delete, or
+  move the selection into it. Hiding a layer is just for you. Ctrl+G groups,
+  Ctrl+Shift+G ungroups, Ctrl+Alt+G renames; a group is picked as a whole,
+  double click opens it to work inside, double click outside closes it.
+  *View › Hide / Isolate / Show All* (Ctrl+Alt+I, Ctrl+I, Ctrl+Shift+I) are
+  just for you too.
+
+Browsers keep Ctrl+T and Ctrl+Page Up/Down for their own tabs, so those
+commands also have Alt+T and Ctrl+Alt+Page Up/Down; in full screen (the
+button at the right of the title bar) the TrenchBroom keys work as well.
 
 **Presence.** Collaborators appear as ghosts in 3D and as dots with a facing
 marker and name in the 2D views; their selections are outlined in their color

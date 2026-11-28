@@ -34,12 +34,9 @@ it chose a simpler path:
 - **Room names are unique** (case and spacing ignored); not in the original plan.
 - **Tickets:** passwords use scrypt; the join ticket lasts 12 hours. Seats are
   freed as soon as the connection drops (no 2-minute hold).
-- **Editor:** TrenchBroom's layout and controls (see "User interface" below).
-  Brushes can be drawn, selected, moved, duplicated, copied and pasted (as
-  `.map` text) and deleted; point entities placed from the FGD; entity
-  properties edited with the FGD's keys and defaults. Resize, rotate, clip,
-  vertex and face tools, per-face texturing, and layers and groups editing are
-  not built.
+- **Editor:** TrenchBroom's layout, controls and tools (see "User interface"
+  and "Shaping" below). Not built: the sweep tool, linked groups, the UV
+  editor view, point and portal files.
 
 ## User interface
 
@@ -57,7 +54,14 @@ Decided in the "first release" pass:
   keyboard and the shortcuts dialog. That table is where user-editable
   bindings would hook in. "Ctrl" also matches Command on macOS. TrenchBroom's
   "Maximize Current View" is Meta+Space there; here it is Ctrl+Space because
-  the Super key is usually taken by the desktop.
+  the Super key is usually taken by the desktop. Browsers do not let pages
+  have Ctrl+T or Ctrl+Page Up/Down, so Select Touching and the vertical
+  duplicate-and-move keys get alternatives, and full screen requests the
+  Keyboard Lock API so the originals work there.
+- **Gullymop's spin on the layout:** the toolbar is centered by default
+  (left alignment is a preference), and each inspector tab can live in a left
+  or a right dock. An info bar above the views shows the active tool's options,
+  as TrenchBroom's does.
 - **Views:** one WebGL canvas behind a CSS grid of pane frames; each pane is a
   scissored viewport, so textures and geometry upload once. three.js layers
   separate what each view draws (textured faces in 3D, edges and a shader grid
@@ -74,6 +78,36 @@ Decided in the "first release" pass:
   App state lives in signals (`app/store.ts`); editing and room logic in plain
   modules (`app/controller.ts`, `app/edit.ts`, `app/input.ts`); the three.js
   viewer is a plain class the components never re-render.
+
+## Shaping
+
+- All brush geometry lives in `mapcore` and is pure: `transform.ts` (affine
+  transforms), `csg.ts` (hull, clip, intersect, subtract, hollow, extrude,
+  vertex moves), `uv.ts` (face alignment). Every result goes through
+  `computeBrushGeometry`, and faces that no longer touch the solid are
+  dropped, so the document only ever receives valid convex brushes.
+- Texture lock for transforms carries Valve axes through the inverse
+  transpose of the transform, which is exact for rotate, scale and shear.
+  Standard-format faces are only locked for pure moves.
+- New faces (clip, CSG, vertex edits) copy the texture of a face on the same
+  plane, else the current texture (TrenchBroom's rule). Vertex edits keep the
+  texture of the closest face by normal.
+- Shape edits write whole brushes in place (`replaceBrushes`), which keeps
+  geometry last-writer-wins per brush but leaves untouched face fields alone,
+  so a retexture by someone else merges with a reshape. Splits and CSG swap
+  brushes (`swapBrushes`) in one undoable step.
+- Live drags (move, extrude, vertex, rotate, scale, shear) recompute from the
+  shapes captured when the drag started and group every step into one undo
+  entry; Esc undoes it.
+
+## Collaboration choices in the editor
+
+- Hiding (layers, Hide, Isolate) is per person: it is a view, and one person
+  hiding a layer should not make it vanish for the others. TrenchBroom writes
+  layer visibility into the map; we read it as the initial state only.
+- Locking a layer is shared (`_tb_layer_locked`), since it protects work.
+- The current layer, the open group, tool state and the face selection are
+  per person.
 
 ## Scope and principles
 

@@ -14,33 +14,32 @@ section. See README.md for what exists and docs/DESIGN.md for the design.
   `secret.key`).
 - Try it on a real small VPS and note memory use with a few busy rooms.
 
-## Editor completeness (phase 2)
+## Editor completeness
 
-Done in the UI pass: TrenchBroom layout and look, 3D + top/front/side views,
-TrenchBroom camera and selection controls, drawing brushes, drag and keyboard
-moves with grid snapping, duplicate, copy/paste as `.map` text, grid size,
-entity placement from the FGD, FGD-driven property list, texture browser.
+Done: TrenchBroom layout and look (pastel CDE), centered toolbar option,
+movable inspector tabs, preferences with key rebinding, 3D + 2D views,
+camera and selection controls, drawing, moving, extrusion, flip and 90°
+turns, Brush, Clip, Vertex, Edge, Face, Rotate, Scale and Shear tools, CSG,
+face selection and texture alignment, layers, groups, hide/isolate, select
+touching/inside/tall, replace texture, smart flags and color editors,
+context menu, paste at the mouse.
 
-Next, roughly in TrenchBroom's toolbar order:
+Still to do, roughly in order of how much TrenchBroom users will miss them:
 
-- Face selection (Shift+click) and the face inspector's attribute editor:
-  offset, scale, rotation, reset (Shift+R), fit, alignment shortcuts, UV view.
-- Resize brushes by dragging faces (TrenchBroom's permanent resize tool).
-- Flip (Ctrl+F, Ctrl+Alt+F) and 90° rotation (Alt+arrows); then the rotate,
-  scale and shear tools (R, T, G).
-- Clip tool (C), then vertex, edge and face tools (V, E, F); CSG (Ctrl+J, K, L,
-  Shift+K).
-- Layers and groups: create, rename, move items between them, hide/lock
-  (Ctrl+G / Ctrl+Shift+G for groups). Layers can be shown and hidden today.
-- Smart property editors: flags as checkboxes, colors with a picker.
-- Paste at the mouse position (Ctrl+V pastes where the 3D view looks today).
-- Map view context menu, move trace line, compass, map bounds, selection
-  spikes and dimensions overlay.
-- Preferences: user-editable key bindings (the action table is ready for it),
-  mouse sensitivity and inversion, fly speed, FOV, theme colors.
-- Render only when something changes (the views redraw every frame today).
-- Linked groups; pinned 3D comments.
-- Verify Standard-format UV projection against real TrenchBroom output.
+- Sweep tool (Y); extrude split (Ctrl + Shift + drag) and stamping; moving a
+  face sideways (Alt + Shift + drag); the clip tool's "matching plane".
+- UV editor view in the Face tab (dragging the texture on a picture of the
+  face); justify buttons; texture alignment shortcuts in 2D views.
+- Standard-format texture lock for rotation, scale and shear (Valve is exact;
+  Standard faces keep their alignment numbers, so the texture slides).
+- Linked groups; group bounds drawn in 2D; renaming groups from the Map tab.
+- Select by line number; Move Camera to…; camera bookmarks (. and ,).
+- Point files and portal files (leak tracing); entity links (target and
+  targetname lines); model display for point entities; map bounds.
+- Undo restores the previous selection (today undoing a CSG or hollow leaves
+  nothing selected).
+- Selection spikes and dimensions overlay in 3D, compass, move trace line.
+- Touch and pen input.
 
 ## Collaboration and history
 
@@ -92,6 +91,6 @@ Next, roughly in TrenchBroom's toolbar order:
 - Browser tests so far were done by hand and with headless Chrome via
   puppeteer-core (scripts were not committed). Use two separate browser
   launches for two-user tests; a second tab in the same browser gets no frames.
-- Tests: mapcore 73, doc 26, server 60, client 38.
+- Tests: mapcore 87, doc 28, server 60, client 40.
 - `window.__gullymop` exposes the viewer, store and edit commands for scripted
   browser checks.
