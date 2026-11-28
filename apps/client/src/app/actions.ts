@@ -99,16 +99,16 @@ const arrow = (key: "up" | "down" | "left" | "right" | "pgup" | "pgdown", duplic
   if (S.tool.value === "sweep") return SW.nudgeCap(E.keyDirection(pane, key));
   if (F.hasFaceSelection()) {
     const mod = duplicate ? "fine" : "normal";
-    if (key === "pgup" || key === "pgdown") F.rotateFaces(key === "pgdown", mod);
-    else F.nudgeFaces(key, mod);
+    if (key === "pgup" || key === "pgdown") F.rotateFaces(key === "pgdown", mod, pane);
+    else F.nudgeFaces(key, mod, pane);
     return;
   }
   E.nudge(E.keyDirection(pane, key), duplicate);
 };
-const coarse = (key: "up" | "down" | "left" | "right" | "pgup" | "pgdown") => () => {
+const coarse = (key: "up" | "down" | "left" | "right" | "pgup" | "pgdown") => (pane: PaneKind) => {
   if (!F.hasFaceSelection()) return;
-  if (key === "pgup" || key === "pgdown") F.rotateFaces(key === "pgdown", "coarse");
-  else F.nudgeFaces(key, "coarse");
+  if (key === "pgup" || key === "pgdown") F.rotateFaces(key === "pgdown", "coarse", pane);
+  else F.nudgeFaces(key, "coarse", pane);
 };
 
 const list: Action[] = [

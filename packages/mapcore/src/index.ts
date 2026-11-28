@@ -87,6 +87,8 @@ export {
   resetAlignment,
   rotateTexture,
   textureAxes,
+  pointAtTexel,
+  rotateTextureAbout,
   transferTexture,
   withAttributes,
   type FaceAttributes,

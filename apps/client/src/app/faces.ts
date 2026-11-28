@@ -17,6 +17,7 @@ import {
 } from "@gullymop/mapcore";
 import * as THREE from "three";
 import { expandSelection, isContainerEntity } from "../selection";
+import { VIEW_AXES, type PaneKind } from "../views";
 import { highlightHooks, setSelection, textures, viewer } from "./controller";
 import { step } from "./edit";
 import * as S from "./store";
@@ -129,19 +130,35 @@ export const fitFaces = (): void => void mapFaces((t) => fitTexture(t.face, t.po
 export const flipFaces = (horizontal: boolean): void => void mapFaces((t) => flipTexture(t.face, horizontal));
 
 /** Arrow keys with faces selected: move textures the way you see them (grid; Shift 2× grid; Ctrl 1). */
-export function nudgeFaces(key: "up" | "down" | "left" | "right", mod: "normal" | "coarse" | "fine"): void {
-  const amount = mod === "fine" ? 1 : mod === "coarse" ? 2 * step() : step();
+/** The screen's right, up and toward-the-viewer directions for a view (3D: the camera's). */
+function screenAxes(pane: PaneKind): { right: THREE.Vector3; up: THREE.Vector3; toward: THREE.Vector3 } {
+  if (pane !== "3d") {
+    const a = VIEW_AXES[pane];
+    const v = (i: number, sign = 1): THREE.Vector3 => new THREE.Vector3(i === 0 ? sign : 0, i === 1 ? sign : 0, i === 2 ? sign : 0);
+    return { right: v(a.right), up: v(a.up), toward: v(a.normal, a.normalSign) };
+  }
   const cam = viewer.camera3d;
-  const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
-  const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+  const d = viewer.lookDirection();
+  return {
+    right: new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0),
+    up: new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1),
+    toward: new THREE.Vector3(-d.x, -d.y, -d.z),
+  };
+}
+
+/** Arrow keys with faces selected: move textures the way you see them in the focused view. */
+export function nudgeFaces(key: "up" | "down" | "left" | "right", mod: "normal" | "coarse" | "fine", pane: PaneKind = "3d"): void {
+  const amount = mod === "fine" ? 1 : mod === "coarse" ? 2 * step() : step();
+  const { up, right } = screenAxes(pane);
   const dir = key === "up" ? up : key === "down" ? up.negate() : key === "right" ? right : right.negate();
   mapFaces((t) => nudgeTexture(t.face, [dir.x, dir.y, dir.z], amount));
 }
 
 /** Page Up / Down with faces selected: rotate textures 15° (Shift 90°, Ctrl 1°). */
-export function rotateFaces(clockwise: boolean, mod: "normal" | "coarse" | "fine"): void {
+export function rotateFaces(clockwise: boolean, mod: "normal" | "coarse" | "fine", pane: PaneKind = "3d"): void {
   const deg = mod === "fine" ? 1 : mod === "coarse" ? 90 : 15;
-  const d = viewer.lookDirection();
+  const t0 = screenAxes(pane).toward;
+  const d = { x: -t0.x, y: -t0.y, z: -t0.z };
   mapFaces((t) => rotateTexture(t.face, clockwise ? -deg : deg, [d.x, d.y, d.z]));
 }
 
@@ -180,6 +197,11 @@ export function beginFaceDrag(): FaceSnapshot | null {
 /** Applies a change worked out from each face's starting attributes. */
 export function applyFaceDrag(snapshot: FaceSnapshot, change: (attrs: FaceAttributes, t: TargetFace) => Partial<FaceAttributes>): void {
   writeFaces(snapshot.map((t) => ({ brushId: t.brushId, face: withAttributes(t.face, change(faceAttributes(t.face), t)) })));
+}
+
+/** Like applyFaceDrag, for changes that need the whole face (turning about a point). */
+export function applyFaceDragFaces(snapshot: FaceSnapshot, change: (t: TargetFace) => Face): void {
+  writeFaces(snapshot.map((t) => ({ brushId: t.brushId, face: change(t) })));
 }
 
 export function endFaceDrag(cancel: boolean): void {

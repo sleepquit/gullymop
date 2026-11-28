@@ -238,3 +238,27 @@ describe("texture alignment", () => {
     expect(faceAttributes(nudgeTexture(f, [0, 1, 0], 8)).offsetY).not.toBe(0);
   });
 });
+
+describe("UV editor helpers", () => {
+  it("finds the point at a texel and turns a texture about a point", async () => {
+    const { pointAtTexel, rotateTextureAbout } = await import("../src");
+    for (const format of ["valve", "standard"] as const) {
+      const brush = createBoxBrush([0, 0, 0], [64, 64, 64], "t", { format });
+      const g = computeBrushGeometry(brush);
+      const i = g.faces.findIndex((f) => f.plane!.normal[2] > 0.9); // the top
+      const face = withAttributes(brush.faces[i]!, { offsetX: 7, offsetY: -3, scaleX: 0.5, scaleY: 2, rotation: 10 });
+      const plane = g.faces[i]!.plane!;
+      const p = pointAtTexel(face, plane, 20, 30, size)!;
+      const [s, t] = faceTexCoords(face, plane.normal, p, size);
+      expect(s * 64).toBeCloseTo(20, 6);
+      expect(t * 64).toBeCloseTo(30, 6);
+      const pivot: Vec3 = [16, 48, 64];
+      const turned = rotateTextureAbout(face, plane, 55, pivot, size);
+      expect(faceAttributes(turned).rotation).toBeCloseTo(55, 6);
+      const before = faceTexCoords(face, plane.normal, pivot, size);
+      const after = faceTexCoords(turned, plane.normal, pivot, size);
+      expect(after[0]).toBeCloseTo(before[0], 6);
+      expect(after[1]).toBeCloseTo(before[1], 6);
+    }
+  });
+});

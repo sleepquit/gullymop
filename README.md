@@ -173,12 +173,14 @@ volume. Esc cancels a drag, then the tool, then the selection.
   you opened.
 - *Faces and textures:* Shift + click selects faces in 3D (Ctrl adds; Shift +
   double click takes the whole brush). The Face tab's UV editor draws the face
-  over its texture: drag to move the texture, Ctrl + drag to turn it (Shift
-  snaps 15°), Alt + drag to scale it, and the Justify buttons line an edge (or
+  over its texture: drag to move the texture; drag the blue knob (or Ctrl +
+  drag) to turn it about the blue cross (Shift snaps 15°), and drag the cross
+  to move that pivot; Alt + drag scales it, and the Justify buttons line an edge (or
   the center) up with a tile. Below it the Face tab edits offset, scale and
   angle (spin buttons use TrenchBroom's steps; mixed values show "multi"), with
   Reset (Shift+R), Face align (Alt+Shift+R), Fit and Flip. With faces selected,
-  arrows move textures and Page Up/Down turn them (Shift coarse, Ctrl fine),
+  arrows move textures and Page Up/Down turn them as you see them in the view
+  under the mouse, 2D views included (Shift coarse, Ctrl fine),
   and Alt + click copies the selected face's texture and alignment onto
   another face. Clicking a texture in the browser applies it to the selection
   and makes it current. *Edit › Texture › Replace Texture* swaps one for

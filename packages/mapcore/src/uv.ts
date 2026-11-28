@@ -1,5 +1,5 @@
 import { paraxialBase } from "./csg";
-import { facePlane, paraxialAxes, type TextureSize } from "./geometry";
+import { faceTexCoords, facePlane, paraxialAxes, type TextureSize } from "./geometry";
 import { clean, mulMat3Vec, rotationAboutAxis } from "./transform";
 import type { Face, Vec3 } from "./types";
 import { cross, dot, length, normalize, scale, sub } from "./vec";
@@ -154,4 +154,47 @@ export function transferTexture(source: Face, target: Face, textureOnly: boolean
 export function common<T>(values: T[]): T | null {
   if (values.length === 0) return null;
   return values.every((v) => v === values[0]) ? values[0]! : null;
+}
+
+/**
+ * The point on the face's plane whose texture coordinates (in texels) are
+ * (s, t): the inverse of faceTexCoords, for the UV editor's handles.
+ */
+export function pointAtTexel(face: Face, plane: { normal: Vec3; dist: number }, s: number, t: number, size: TextureSize): Vec3 | null {
+  // Texel coordinates are affine in position: s(p) = s0 + p·ds, t(p) = t0 + p·dt.
+  const at = (p: Vec3): [number, number] => {
+    const [a, b] = faceTexCoords(face, plane.normal, p, size);
+    return [a * size.width, b * size.height];
+  };
+  const n = plane.normal;
+  const origin: Vec3 = scale(n, plane.dist);
+  const helper: Vec3 = Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  const e1 = normalize(cross(n, helper));
+  const e2 = cross(n, e1);
+  const [s0, t0] = at(origin);
+  const [s1, t1] = at([origin[0] + e1[0], origin[1] + e1[1], origin[2] + e1[2]]);
+  const [s2, t2] = at([origin[0] + e2[0], origin[1] + e2[1], origin[2] + e2[2]]);
+  // Solve s - s0 = a(s1 - s0) + b(s2 - s0), same for t.
+  const a11 = s1 - s0, a12 = s2 - s0, a21 = t1 - t0, a22 = t2 - t0;
+  const det = a11 * a22 - a12 * a21;
+  if (Math.abs(det) < 1e-12) return null;
+  const ds = s - s0, dt = t - t0;
+  const a = (ds * a22 - a12 * dt) / det;
+  const b = (a11 * dt - a21 * ds) / det;
+  return [origin[0] + e1[0] * a + e2[0] * b, origin[1] + e1[1] * a + e2[1] * b, origin[2] + e1[2] * a + e2[2] * b];
+}
+
+/**
+ * Turns the texture to `rotation` degrees about the point `pivot` on the face:
+ * offsets are adjusted so the texel at the pivot stays where it is.
+ */
+export function rotateTextureAbout(face: Face, plane: { normal: Vec3 }, rotation: number, pivot: Vec3, size: TextureSize): Face {
+  const before = faceTexCoords(face, plane.normal, pivot, size);
+  const turned = withAttributes(face, { rotation });
+  const after = faceTexCoords(turned, plane.normal, pivot, size);
+  const a = faceAttributes(turned);
+  return withAttributes(turned, {
+    offsetX: a.offsetX + (before[0] - after[0]) * size.width,
+    offsetY: a.offsetY + (before[1] - after[1]) * size.height,
+  });
 }

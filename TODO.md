@@ -22,13 +22,11 @@ face selection and texture alignment, layers, groups, hide/isolate, select
 touching/inside/tall, replace texture, smart flags and color editors,
 context menu, paste at the mouse, undo restoring the selection, entity
 link lines, selection dimensions in 2D, select by line number, move camera
-to, point and portal files, group bounds, extrude split, sliding faces, Sweep tool, Standard-format texture lock, matching clip planes, UV editor with justify, linked groups, touch gestures, compass, camera bookmarks, soft map bounds, 3D dimensions, move trace line and spikes.
+to, point and portal files, group bounds, extrude split, sliding faces, Sweep tool, Standard-format texture lock, matching clip planes, UV editor with justify, linked groups, touch gestures, compass, camera bookmarks, soft map bounds, 3D dimensions, move trace line and spikes, texture keys in 2D views, UV rotation handle and origin.
 
 Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 - A 3D handle for the sweep cap (keys, dragging and the info bar place it today).
-- Texture alignment shortcuts in 2D views; a rotation handle and origin in
-  the UV editor.
 - Linked groups: protected properties and Extract Linked Groups; renaming
   groups from the Map tab.
 - Model display for point entities.
