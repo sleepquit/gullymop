@@ -1364,3 +1364,12 @@ select.field {
   padding: 0 6px;
   vertical-align: baseline;
 }
+.chat-line .chat-delete {
+  visibility: hidden;
+  margin-left: 6px;
+  padding: 0 5px;
+}
+.chat-line:hover .chat-delete,
+.chat-line .chat-delete:focus {
+  visibility: visible;
+}

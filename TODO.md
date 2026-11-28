@@ -40,7 +40,6 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 - Concurrent moves of the same brush are last writer wins; consider a soft
   claim while dragging.
-- Chat extras: mute, owner/admin delete.
 - History: thinning over time, "revert by person", "recently deleted" panel,
   timeline overlay.
 - Export bundles (map + textures + config) and an "unexported changes" warning

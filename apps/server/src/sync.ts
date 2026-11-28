@@ -77,6 +77,11 @@ export function sanitizeAwareness(room: Room, ws: WebSocket, info: ConnInfo, upd
   return encoding.toUint8Array(enc);
 }
 
+/** Tells everyone in the room that a chat message was removed. */
+export function broadcastChatRemoval(room: Room, id: string): void {
+  broadcast(room, chatFrame({ t: "delete", id }));
+}
+
 function broadcast(room: Room, message: Uint8Array): void {
   for (const ws of room.conns.keys()) send(ws, message);
 }

@@ -412,6 +412,23 @@ describe("chat", () => {
     return { ws, received, say, clientId };
   }
 
+  it("lets the owner (not others) delete a message for everyone", async () => {
+    const { room, ownerKey } = await createRoom();
+    const ann = await chatter(room.id, "Ann");
+    const bo = await chatter(room.id, "Bo");
+    ann.say("oops");
+    await waitFor(() => bo.received.some((m) => m.t === "msg"));
+    const id = bo.received.find((m) => m.t === "msg").message.id as string;
+    const del = (headers: Record<string, string>) =>
+      fetch(url(`/api/rooms/${room.id}/chat/${id}`), { method: "DELETE", headers }).then((r) => r.status);
+    expect(await del({})).toBe(403);
+    expect(await del({ "X-Owner-Key": "wrong" })).toBe(403);
+    expect(await del({ "X-Owner-Key": ownerKey })).toBe(200);
+    await waitFor(() => bo.received.some((m) => m.t === "delete" && m.id === id));
+    expect(server.manager.get(room.id)!.meta.chat ?? []).toHaveLength(0);
+    expect(await del({ "X-Owner-Key": ownerKey })).toBe(404);
+  });
+
   it("delivers messages to everyone in the room with the sender's ticket name", async () => {
     const { room } = await createRoom();
     const a = await chatter(room.id, "Alice");

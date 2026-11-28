@@ -74,6 +74,9 @@ export const joinRoom = (
   input: { clientId: string; name: string; password?: string; spectate?: boolean },
 ): Promise<JoinResult> => call("POST", `/api/rooms/${roomId}/join`, input);
 
+export const deleteChatMessage = (roomId: string, id: string, ownerKey: string | undefined): Promise<{ deleted: boolean }> =>
+  call("DELETE", `/api/rooms/${roomId}/chat/${id}`, undefined, { ...(ownerKey ? { "X-Owner-Key": ownerKey } : {}), ...ADMIN });
+
 export const deleteRoom = (roomId: string, ownerKey: string): Promise<{ deleted: boolean }> =>
   call("DELETE", `/api/rooms/${roomId}`, undefined, { "x-owner-key": ownerKey });
 

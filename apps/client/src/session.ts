@@ -74,6 +74,8 @@ export type ConnectionState = "connecting" | "connected" | "disconnected";
 export class Session {
   readonly doc = new Y.Doc();
   private reader: MapDocReader;
+  /** A message the owner or an admin removed. */
+  onChatRemoved?: (id: string) => void;
   readonly undo: Y.UndoManager;
   readonly role: "editor" | "spectator";
   room: RoomSummary;
@@ -119,7 +121,13 @@ export class Session {
     this.provider.messageHandlers[MESSAGE_CHAT] = (_enc, decoder) => {
       const data = JSON.parse(decoding.readVarString(decoder)) as
         | { t: "history"; messages: ChatMessage[] }
-        | { t: "msg"; message: ChatMessage };
+        | { t: "msg"; message: ChatMessage }
+        | { t: "delete"; id: string };
+      if (data.t === "delete") {
+        this.chat = this.chat.filter((m) => m.id !== data.id);
+        this.onChatRemoved?.(data.id);
+        return;
+      }
       const fresh = data.t === "history" ? data.messages : [data.message];
       const known = new Set(this.chat.map((m) => m.id));
       const added = fresh.filter((m) => !known.has(m.id));

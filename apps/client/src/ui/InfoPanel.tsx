@@ -3,7 +3,7 @@ import type { JSX, RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { setInfoPos, showInfoTab } from "../app/actions";
 import { openContextMenu } from "./ContextMenu";
-import { sendChat, viewer } from "../app/controller";
+import { canModerate, deleteChat, sendChat, toggleMute, viewer } from "../app/controller";
 import * as S from "../app/store";
 import { colorFor } from "../session";
 import { Tabs } from "./widgets";
@@ -132,19 +132,27 @@ function Chat(): JSX.Element {
     S.unreadChat.value = 0;
   });
   const session = S.session.value;
+  const moderator = canModerate();
   return (
     <div class="chat">
       <div class="chat-main">
         <ul class="chat-log" ref={ref} aria-live="polite" style={{ flex: 1 }}>
           {messages.length === 0 ? <li class="sys">No messages yet. Say hello!</li> : null}
-          {messages.map((m) => (
-            <li title={new Date(m.at).toLocaleTimeString()}>
-              <span class="who" style={{ color: m.clientId ? darken(colorFor(m.clientId)) : undefined }}>
-                {m.name}
-              </span>
-              <ChatText text={m.text} />
-            </li>
-          ))}
+          {messages
+            .filter((m) => !S.mutedPeople.value.has(m.clientId))
+            .map((m) => (
+              <li class="chat-line" title={new Date(m.at).toLocaleTimeString()}>
+                <span class="who" style={{ color: m.clientId ? darken(colorFor(m.clientId)) : undefined }}>
+                  {m.name}
+                </span>
+                <ChatText text={m.text} />
+                {moderator ? (
+                  <button type="button" class="btn small chat-delete" title="Delete this message for everyone" aria-label="Delete message" onClick={() => void deleteChat(m.id)}>
+                    ×
+                  </button>
+                ) : null}
+              </li>
+            ))}
         </ul>
         <form
           class="row"
@@ -177,6 +185,14 @@ function Chat(): JSX.Element {
           <li>
             <span class="swatch" style={{ background: p.color }} />
             <span class="grow">{p.name}</span>
+            <button
+              type="button"
+              class="btn small"
+              title={S.mutedPeople.value.has(p.clientId) ? "Show their chat messages again" : "Hide their chat messages (just for you)"}
+              onClick={() => toggleMute(p.clientId)}
+            >
+              {S.mutedPeople.value.has(p.clientId) ? "Unmute" : "Mute"}
+            </button>
           </li>
         ))}
       </ul>

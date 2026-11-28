@@ -22,6 +22,7 @@ import {
   adminMe,
   adminPin,
   createRoom,
+  deleteChatMessage,
   fetchPublicTexture,
   getPublicMap,
   getRoom,
@@ -508,6 +509,9 @@ export async function joinRoomById(id: string, password: string | undefined, spe
       S.connection.value = joined.state === "connected" ? (joined.ready ? "connected" : "loading") : joined.state;
       S.docTick.value++;
     };
+    joined.onChatRemoved = (id: string) => {
+      S.chat.value = S.chat.value.filter((m) => m.id !== id);
+    };
     joined.onChat = (fresh: ChatMessage[]) => {
       S.chat.value = [...S.chat.value, ...fresh].slice(-200);
       if (S.infoTab.value !== "chat" || !S.showInfo.value) S.unreadChat.value += fresh.length;
@@ -983,4 +987,29 @@ export async function boot(): Promise<void> {
     if (id && id !== S.session.value?.roomId) void joinRoomById(id, undefined);
   });
   if (new URLSearchParams(location.search).has("demo")) void loadDemo();
+}
+
+/** Whether you may delete chat messages here (the room's owner, or an admin). */
+export const canModerate = (): boolean => {
+  const session = S.session.value;
+  return !!session && (ownerKeyFor(session.roomId) !== undefined || S.isAdmin.value);
+};
+
+export async function deleteChat(id: string): Promise<void> {
+  const session = S.session.value;
+  if (!session) return;
+  try {
+    await deleteChatMessage(session.roomId, id, ownerKeyFor(session.roomId));
+  } catch (e) {
+    S.notify("error", (e as Error).message);
+  }
+}
+
+/** Hides (or shows again) one person's chat messages, just for you. */
+export function toggleMute(clientId: string): void {
+  const next = new Set(S.mutedPeople.value);
+  if (next.has(clientId)) next.delete(clientId);
+  else next.add(clientId);
+  S.mutedPeople.value = next;
+  S.persist("mutedPeople", [...next]);
 }

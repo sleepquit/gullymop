@@ -12,7 +12,7 @@ import { RoomError, RoomManager, cleanName, type CheckpointInfo } from "./rooms"
 import { AdminStore } from "./admins";
 import { LICENSES, licenseById } from "./licenses";
 import { RateLimiter, signAdminToken, signTicket, verifyAdminToken, verifyTicket, type Role } from "./security";
-import { attachConnection } from "./sync";
+import { attachConnection, broadcastChatRemoval } from "./sync";
 
 export interface RunningServer {
   port: number;
@@ -412,6 +412,20 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
     const tex = /^\/api\/rooms\/([A-Za-z0-9]+)\/textures(?:\/([0-9a-f]{64}))?$/.exec(path);
     if (tex) return handleTextures(req, res, tex[1]!, tex[2]);
+
+    const chatDel = /^\/api\/rooms\/([A-Za-z0-9]+)\/chat\/([0-9a-f-]{36})$/.exec(path);
+    if (chatDel && method === "DELETE") {
+      const room = manager.get(chatDel[1]!);
+      if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
+      const key = req.headers["x-owner-key"];
+      const owner = manager.isOwner(room, Array.isArray(key) ? key[0] : key);
+      const admin = req.headers["x-gullymop"] === "1" && adminOrNull(req) !== null;
+      if (!owner && !admin) throw new RoomError(403, "Only the room owner or an admin can delete messages.");
+      if (!room.removeChat(chatDel[2]!)) throw new RoomError(404, "No such message.");
+      manager.touch(room);
+      broadcastChatRemoval(room, chatDel[2]!);
+      return sendJson(res, 200, { deleted: true });
+    }
 
     const m = /^\/api\/rooms\/([A-Za-z0-9]+)(?:\/(join|public))?$/.exec(path);
     if (m) {

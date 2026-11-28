@@ -232,6 +232,15 @@ export class Room {
     return message;
   }
 
+  /** Removes a chat message (owner or admin). Returns false if there was none. */
+  removeChat(id: string): boolean {
+    const chat = this.meta.chat ?? [];
+    const i = chat.findIndex((m) => m.id === id);
+    if (i < 0) return false;
+    chat.splice(i, 1);
+    return true;
+  }
+
   hasFreeSeat(clientId: string): boolean {
     const editors = this.editorIds();
     return editors.has(clientId) || editors.size < this.meta.maxEditors;
