@@ -27,6 +27,8 @@ export interface ServerConfig {
   maxTextureBytes: number;
   /** Largest texture width or height in pixels. */
   maxTextureSize: number;
+  /** Bearer token for GET /metrics (unset: no metrics endpoint). */
+  metricsToken: string | undefined;
   /** A room whose saved map grows past this becomes read only. */
   maxRoomBytes: number;
   /** Words not allowed in room and display names (lowercase). */
@@ -71,6 +73,7 @@ export function loadConfig(
     maxTextureBytes: Number(env["GULLYMOP_MAX_TEXTURE_BYTES"] ?? 4 * 1024 * 1024),
     maxTextureSize: Number(env["GULLYMOP_MAX_TEXTURE_SIZE"] ?? 4096),
     maxRoomBytes: Number(env["GULLYMOP_MAX_ROOM_BYTES"] ?? 32 * 1024 * 1024),
+    metricsToken: env["GULLYMOP_METRICS_TOKEN"] || undefined,
     blockedWords: loadWords(env["GULLYMOP_BLOCKED_WORDS_FILE"]),
     maxRoomTextures: Number(env["GULLYMOP_MAX_ROOM_TEXTURES"] ?? 500),
     maxRoomTextureBytes: Number(env["GULLYMOP_MAX_ROOM_TEXTURE_BYTES"] ?? 64 * 1024 * 1024),

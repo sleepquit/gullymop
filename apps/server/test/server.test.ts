@@ -282,6 +282,20 @@ describe("limits", () => {
     expect((await api("GET", `/api/rooms/${room.id}`)).body.room.full).toBe(true);
   });
 
+  it("serves Prometheus metrics only with the token", async () => {
+    expect((await fetch(url("/metrics"))).status).toBe(404); // off by default
+    await restartWith({ metricsToken: "s3cret" });
+    const { room } = await createRoom();
+    await connected(room.id);
+    expect((await fetch(url("/metrics"))).status).toBe(401);
+    const res = await fetch(url("/metrics"), { headers: { Authorization: "Bearer s3cret" } });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toMatch(/^gullymop_rooms 1$/m);
+    expect(text).toMatch(/^gullymop_editors 1$/m);
+    expect(text).toMatch(/^gullymop_joins_total \d+$/m);
+  });
+
   it("refuses names with blocked words", async () => {
     await restartWith({ blockedWords: ["badword"] });
     expect((await api("POST", "/api/rooms", { name: "My BadWord room" })).status).toBe(400);

@@ -6,6 +6,7 @@ import type * as Y from "yjs";
 import { WebSocket } from "ws";
 import type { ConnInfo, Room } from "./rooms";
 import { RateLimiter } from "./security";
+import { counters } from "./metrics";
 
 /**
  * The y-websocket wire protocol: message type 0 is document sync, type 1 is
@@ -185,7 +186,10 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
           if (encoding.length(enc) > 1) send(ws, encoding.toUint8Array(enc));
         } else if (info.role === "editor" && !room.meta.full) {
           if (syncType === syncProtocol.messageYjsSyncStep2) syncProtocol.readSyncStep2(decoder, room.doc, ws);
-          else if (syncType === syncProtocol.messageYjsUpdate) syncProtocol.readUpdate(decoder, room.doc, ws);
+          else if (syncType === syncProtocol.messageYjsUpdate) {
+            syncProtocol.readUpdate(decoder, room.doc, ws);
+            counters.edits++;
+          }
         }
       } else if (type === MESSAGE_CHAT) {
         const text = decoding.readVarString(decoder);
@@ -196,6 +200,7 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
         if (info.ip && !chatPerAddress.take(info.ip, now)) return;
         chatTimes.push(now);
         const message = room.addChat(info.clientId, info.name, text);
+        if (message) counters.chatMessages++;
         if (message) {
           broadcast(room, chatFrame({ t: "msg", message }));
           onActivity();

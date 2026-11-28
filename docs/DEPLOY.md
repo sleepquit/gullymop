@@ -73,6 +73,10 @@ limit. Don't set it if the server is reachable without the proxy.
   allows 10 MB request bodies (maps up to 8 MB, textures up to 4 MB by
   default). Raise `client_max_body_size` if you raise those limits.
 
+For Prometheus, set `GULLYMOP_METRICS_TOKEN` and scrape `/metrics` with that
+token as a Bearer token (rooms, loaded rooms, editors, spectators, edits,
+chat messages, joins, uploads, reports, memory, uptime).
+
 After it is up, check `https://your.domain/api/health`. It answers
 `{"ok":true,"rooms":…,"loaded":…,"memoryMB":…}`.
 

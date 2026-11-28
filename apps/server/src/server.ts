@@ -14,6 +14,7 @@ import { LICENSES, licenseById } from "./licenses";
 import { RateLimiter, signAdminToken, signTicket, verifyAdminToken, verifyTicket, type Role } from "./security";
 import { attachConnection, broadcastChatRemoval, broadcastDeletedChange, broadcastReadOnly } from "./sync";
 import { REPORT_REASONS, ReportStore } from "./reports";
+import { counters, renderMetrics } from "./metrics";
 
 export interface RunningServer {
   port: number;
@@ -119,6 +120,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   const loginLimiter = new RateLimiter(8, 10 * 60_000);
   const reportLimiter = new RateLimiter(5, 3_600_000);
   const reports = new ReportStore(config.dataDir, config.secret);
+  const startedAt = Date.now();
   /** Whether a name contains a word from GULLYMOP_BLOCKED_WORDS_FILE. */
   const blocked = (name: string): boolean => {
     const n = name.toLowerCase();
@@ -206,6 +208,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
       const newHash = manager.blobs.put(body, ext);
       room.knownHashes.add(newHash);
+      counters.uploads++;
       const entry = { hash: newHash, ext, bytes: body.length, by: ticket.name, at: Date.now() };
       setTextureEntry(room.doc, name, entry);
       return sendJson(res, 200, { name, ...entry });
@@ -412,6 +415,20 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   async function handleApi(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const method = req.method ?? "GET";
 
+    if (method === "GET" && path === "/metrics" && config.metricsToken) {
+      const auth = req.headers["authorization"];
+      if (auth !== `Bearer ${config.metricsToken}`) throw new RoomError(401, "Metrics need the token.");
+      let editors = 0;
+      let spectators = 0;
+      for (const r of manager.list({ includeUnlisted: true })) {
+        editors += r.editors;
+        spectators += r.spectators;
+      }
+      const text = renderMetrics({ rooms: manager.count, loadedRooms: manager.loadedCount, editors, spectators }, startedAt);
+      res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8", "Content-Length": Buffer.byteLength(text) });
+      res.end(text);
+      return;
+    }
     if (method === "GET" && path === "/api/health") {
       return sendJson(res, 200, {
         ok: true,
@@ -480,6 +497,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       const body = await readJson(req, 4096);
       const reason = REPORT_REASONS.find((r) => r === body["reason"]) ?? "other";
       const text = typeof body["text"] === "string" ? body["text"].replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, 500) : "";
+      counters.reports++;
       reports.add({ roomId: room.meta.id, roomName: room.meta.name, reason, text, ip: clientIp(req) });
       return sendJson(res, 201, { ok: true });
     }
@@ -527,6 +545,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         const role: Role = body["spectate"] === true || room.meta.full || !room.hasFreeSeat(clientId) ? "spectator" : "editor";
         const name = cleanName(body["name"], "Guest", 32);
         if (blocked(name)) throw new RoomError(400, "That name is not allowed here. Pick another.");
+        counters.joins++;
         const ticket = signTicket(
           { roomId: room.meta.id, clientId, name, role, exp: Date.now() + TICKET_TTL_MS },
           config.secret,
@@ -564,7 +583,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
   const http = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
-    if (path.startsWith("/api/")) {
+    if (path.startsWith("/api/") || path === "/metrics") {
       handleApi(req, res, path).catch((e: unknown) => {
         if (e instanceof RoomError) return sendJson(res, e.status, { error: e.message });
         console.error(e);

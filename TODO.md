@@ -11,7 +11,6 @@ unloaded from memory, load test (see docs/DEPLOY.md). Still open:
 
 - Try it on a real small VPS (the load numbers are from a dev container).
 - A smaller in-memory form for big maps (about 27 KB per brush in Yjs today).
-- Optional metrics endpoint (Prometheus) beyond `/api/health`.
 
 ## Editor completeness
 
