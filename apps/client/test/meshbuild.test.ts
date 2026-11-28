@@ -38,10 +38,15 @@ describe("buildScene", () => {
     }
   });
 
-  it("records which entity and brush each triangle belongs to", () => {
+  it("records which entity, brush and face each triangle belongs to", () => {
     const wall = scene.batches.get("default")!.find((b) => b.texture === "base_wall")!;
     const world = doc.entities[0]!;
-    for (const o of wall.owners) expect(o).toEqual({ entityId: world.id, brushId: world.primitives[0]!.id });
+    const brush = world.primitives[0]!;
+    const wallFaces = brush.kind === "brush" ? new Set(brush.faces.filter((f) => f.texture === "base_wall").map((f) => f.id)) : new Set();
+    for (const o of wall.owners) {
+      expect(o).toMatchObject({ entityId: world.id, brushId: brush.id });
+      expect(wallFaces.has(o.faceId)).toBe(true);
+    }
     const signs = scene.batches.get("1")!.flatMap((b) => b.owners);
     expect(signs.every((o) => o.entityId === doc.entities[3]!.id)).toBe(true);
     expect(scene.points[0]!.entityId).toBe(doc.entities[2]!.id);
