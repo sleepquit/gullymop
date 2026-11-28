@@ -14,6 +14,7 @@ import {
   type Vec3,
 } from "@gullymop/mapcore";
 import { expandSelection, isContainerEntity, type Selection } from "./selection";
+import { TRANSFORM_KEY, compose, formatTransform, linkIdOf, parseTransform, translation } from "./linked";
 
 /**
  * Pure helpers for duplicate, copy and paste. They turn a selection into
@@ -45,6 +46,12 @@ function moveEntity(e: Entity, delta: Vec3, textureLock: boolean): Entity {
     if (n.length < 3 || !n.slice(0, 3).every(Number.isFinite)) return [k, v];
     return [k, [n[0]! + delta[0], n[1]! + delta[1], n[2]! + delta[2]].map(formatNumber).join(" ")];
   });
+  // A linked group's transformation moves with it.
+  if (linkIdOf(e)) {
+    const t = formatTransform(compose(translation(delta), parseTransform(getProperty(e, TRANSFORM_KEY))));
+    const kept = properties.filter(([k]) => k !== TRANSFORM_KEY);
+    return { ...e, properties: t ? [...kept, [TRANSFORM_KEY, t]] : kept, primitives };
+  }
   return { ...e, properties, primitives };
 }
 

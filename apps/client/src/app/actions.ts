@@ -11,6 +11,7 @@ import * as Sh from "./shape";
 import * as S from "./store";
 import * as T from "./tools";
 import * as SW from "./sweeptool";
+import * as Lg from "./linked";
 
 /**
  * Every command, with TrenchBroom's default shortcut, in one table. The menu
@@ -131,6 +132,9 @@ const list: Action[] = [
   { id: "edit.paste", label: "Paste", keys: ["Ctrl+V"], run: () => void E.paste(false), enabled: editing, hint: "Pastes where the 3D view is looking" },
   { id: "edit.pasteOriginal", label: "Paste at Original Position", keys: ["Ctrl+Alt+V"], run: () => void E.paste(true), enabled: editing },
   { id: "edit.duplicate", label: "Duplicate", keys: ["Ctrl+D"], run: () => E.duplicateSelection(), enabled: () => editing() && hasSelection() },
+  { id: "edit.linkedDuplicate", label: "Create Linked Duplicate", keys: ["Ctrl+Shift+D"], run: () => Lg.createLinkedDuplicate(), enabled: () => editing() && hasSelection(), hint: "Copies the selected group; editing either changes both" },
+  { id: "edit.selectLinked", label: "Select Linked Groups", run: () => Lg.selectLinkedGroups(), enabled: hasSelection },
+  { id: "edit.separateLinked", label: "Separate Linked Groups", run: () => Lg.separateLinkedGroups(), enabled: () => editing() && hasSelection() },
   { id: "edit.delete", label: "Delete", keys: ["Delete", "Backspace"], run: () => E.deleteSelection(), enabled: () => editing() && hasSelection() },
   {
     id: "edit.flipH",
@@ -360,6 +364,9 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
       "edit.paste",
       "edit.pasteOriginal",
       "edit.duplicate",
+      "edit.linkedDuplicate",
+      "edit.selectLinked",
+      "edit.separateLinked",
       "edit.delete",
       "-",
       "edit.flipH",

@@ -190,7 +190,11 @@ volume. Esc cancels a drag, then the tool, then the selection.
   move the selection into it. Hiding a layer is just for you. Ctrl+G groups,
   Ctrl+Shift+G ungroups, Ctrl+Alt+G renames; a group is picked as a whole,
   double click opens it to work inside (a dashed box shows its extent),
-  double click outside closes it.
+  double click outside closes it. *Edit › Create Linked Duplicate*
+  (Ctrl+Shift+D) makes a linked copy: change the contents of any linked group
+  and the others follow, each keeping its own position, turn and scale (stored
+  the way TrenchBroom stores them, so linked groups survive the round trip).
+  *Select Linked Groups* and *Separate Linked Groups* are in the Edit menu.
   *View › Hide / Isolate / Show All* (Ctrl+Alt+I, Ctrl+I, Ctrl+Shift+I) are
   just for you too.
 - *Finding things:* the 2D views label the selection's size; *View › Entity
