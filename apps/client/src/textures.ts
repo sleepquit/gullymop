@@ -120,7 +120,26 @@ export interface RemoteTexture {
 
 const normalizeName = (name: string): string => name.replace(/\\/g, "/").toLowerCase();
 
+/** The parts of a GameConfig.cfg "materials" section the library uses. */
+export interface MaterialConfig {
+  root: string;
+  extensions: string[];
+  palette?: string;
+  excludes: string[];
+}
+
+/** A TrenchBroom exclude pattern ("*_norm", "skies/*") as a regular expression. */
+function globToRegExp(glob: string): RegExp {
+  const body = glob
+    .toLowerCase()
+    .split("*")
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`(^|/)${body}$`);
+}
+
 export class TextureLibrary {
+  private material: MaterialConfig | undefined;
   private index = new Map<string, VFile>();
   private cache = new Map<string, LoadedTexture>();
   /** Which room upload (by hash) each cached texture came from; "" for local files and placeholders. */
@@ -167,6 +186,18 @@ export class TextureLibrary {
         this.q2Palette = null;
       }
     }
+    // A palette named by the game configuration wins over both.
+    const configured = this.material?.palette ? normalizePath(this.material.palette).toLowerCase() : "";
+    const palEntry = configured ? entries.find((e) => normalizePath(e.path).toLowerCase().endsWith(configured)) : undefined;
+    if (palEntry) {
+      try {
+        const buf = await (await readVFile(palEntry)).arrayBuffer();
+        const pal = /\.pcx$/i.test(palEntry.path) ? pcxPalette(buf) : buf.byteLength >= 768 ? new Uint8Array(buf).slice(0, 768) : null;
+        if (pal) this.palette = this.q2Palette = pal;
+      } catch {
+        // keep what was found above
+      }
+    }
     let wads = 0;
     let needsPalette = false;
     const names = new Set(this.names);
@@ -200,11 +231,30 @@ export class TextureLibrary {
   }
 
 
+  /**
+   * Applies a game configuration's "materials" section: which file types are
+   * textures, where the palette is, which names to leave out of the browser,
+   * and the folder that texture names start below. Call before setFiles.
+   */
+  setMaterialConfig(m: MaterialConfig | undefined): void {
+    this.material = m;
+  }
+
+  /** Whether a palette for .wal textures was found (pics/colormap.pcx or the configured one). */
+  hasQuake2Palette(): boolean {
+    return this.q2Palette !== null;
+  }
+
   setFiles(entries: VFile[]): void {
     this.disposeAll();
     this.index.clear();
+    // A configured list of extensions narrows what counts as a texture (".wal" for Quake 2, say).
+    const wanted = (this.material?.extensions ?? []).map((e) => e.replace(/^\./, "").toLowerCase()).filter((e) => IMAGE_EXT.test(`.${e}`));
+    const isTexture = (path: string): boolean => IMAGE_EXT.test(path) && (wanted.length === 0 || wanted.includes(path.split(".").pop()!.toLowerCase()));
+    const excludes = (this.material?.excludes ?? []).map(globToRegExp);
+    const root = (this.material?.root || "textures").toLowerCase().replace(/^\/+|\/+$/g, "");
     const images = entries
-      .filter((e) => IMAGE_EXT.test(e.path))
+      .filter((e) => isTexture(e.path))
       .sort((a, b) => a.path.length - b.path.length);
     this.imageCount = images.length;
     const names = new Set<string>();
@@ -215,9 +265,11 @@ export class TextureLibrary {
         const key = segments.slice(k).join("/");
         if (!this.index.has(key)) this.index.set(key, entry);
       }
-      // Name it the way a map would: the path below a "textures" folder, else just the file name.
-      const at = segments.lastIndexOf("textures");
-      names.add(at >= 0 && at < segments.length - 1 ? segments.slice(at + 1).join("/") : segments[segments.length - 1]!);
+      // Name it the way a map would: the path below the textures folder, else just the file name.
+      const joined = segments.join("/");
+      const at = joined.lastIndexOf(`${root}/`);
+      const name = at >= 0 && (at === 0 || joined[at - 1] === "/") ? joined.slice(at + root.length + 1) : segments[segments.length - 1]!;
+      if (name && !excludes.some((re) => re.test(name))) names.add(name);
     }
     this.names = [...names].sort();
   }

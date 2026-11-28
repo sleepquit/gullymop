@@ -73,3 +73,17 @@ describe("zip reading", () => {
     expect(await (await readZipEntry(blob, dir[0]!)).text()).toBe("hi hi hi");
   });
 });
+
+describe("GameConfig materials", () => {
+  it("narrows textures by extension, root and excludes", async () => {
+    const { TextureLibrary } = await import("../src/textures");
+    const lib = new TextureLibrary();
+    lib.setMaterialConfig({ root: "textures", extensions: [".wal"], excludes: ["*_norm", "skies/*"] });
+    const f = (path: string) => ({ path, file: new File([new Uint8Array(1)], path.split("/").pop()!) });
+    lib.setFiles([f("baseq2/textures/e1u1/floor.wal"), f("baseq2/textures/e1u1/floor_norm.wal"), f("baseq2/textures/skies/sky1.wal"), f("baseq2/textures/e1u1/extra.png")]);
+    expect(lib.localNames()).toEqual(["e1u1/floor"]);
+    lib.setMaterialConfig(undefined);
+    lib.setFiles([f("game/stuff/textures/wall.png")]);
+    expect(lib.localNames()).toEqual(["wall"]);
+  });
+});

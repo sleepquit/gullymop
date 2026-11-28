@@ -81,20 +81,8 @@ async function refreshResources(): Promise<void> {
   S.gameConfig.value = undefined;
   S.entityDefs.value = undefined;
   S.fgdClassCount.value = 0;
-  textures.setFiles(vfs.entries());
-  models.clear();
-  const wads = await textures.indexWads(vfs.entries());
-  if (wads.wads > 0) {
-    S.logMessage("info", `Loaded ${wads.textures} textures from ${wads.wads} WAD file${wads.wads === 1 ? "" : "s"}.`);
-    if (wads.needsPalette) S.logMessage("warn", "Quake WADs need gfx/palette.lmp (from the game's pak0.pak or folder) for their colors; showing them in gray.");
-  }
-  if (vfs.find(/\.wal$/i).length > 0 && vfs.find(/(^|\/)pics\/colormap\.pcx$/i).length === 0) {
-    S.logMessage("warn", "Quake 2 .wal textures need pics/colormap.pcx (from the game's pak0.pak) for their colors; showing them in gray.");
-  }
-  S.textureVersion.value++;
-
+  // The game configuration first: its "materials" section says where textures live.
   const cfgPath = vfs.find(/(^|\/)gameconfig\.cfg$/i)[0];
-  const fgdPaths: string[] = [];
   if (cfgPath) {
     try {
       S.gameConfig.value = parseGameConfig(await vfs.readText(cfgPath));
@@ -102,6 +90,22 @@ async function refreshResources(): Promise<void> {
     } catch (e) {
       S.logMessage("error", `${cfgPath}: ${errorText(e)}`);
     }
+  }
+  textures.setMaterialConfig(S.gameConfig.value?.materials);
+  textures.setFiles(vfs.entries());
+  models.clear();
+  const wads = await textures.indexWads(vfs.entries());
+  if (wads.wads > 0) {
+    S.logMessage("info", `Loaded ${wads.textures} textures from ${wads.wads} WAD file${wads.wads === 1 ? "" : "s"}.`);
+    if (wads.needsPalette) S.logMessage("warn", "Quake WADs need gfx/palette.lmp (from the game's pak0.pak or folder) for their colors; showing them in gray.");
+  }
+  if (vfs.find(/\.wal$/i).length > 0 && !textures.hasQuake2Palette()) {
+    S.logMessage("warn", "Quake 2 .wal textures need pics/colormap.pcx (from the game's pak0.pak) for their colors; showing them in gray.");
+  }
+  S.textureVersion.value++;
+
+  const fgdPaths: string[] = [];
+  if (cfgPath) {
     for (const def of S.gameConfig.value?.entities.definitions ?? []) {
       if (!/\.fgd$/i.test(def)) {
         S.logMessage("warn", `Skipped ${def}: only .fgd entity files are supported so far.`);

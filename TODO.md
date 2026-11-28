@@ -55,7 +55,8 @@ a checkpoint timeline, a "not downloaded" warning on rooms that expire soon.
 ## Format and compatibility
 
 - Quake 2/3 and Hexen 2/Daikatana variants beyond preserving them.
-- Games with their own texture/material systems (more `GameConfig.cfg` fields).
+- Quake 3 shaders (`shaderSearchPath`) and the worldspawn `wad` list
+  (`materials.attribute`): every WAD found is read today.
 
 ## Project
 
