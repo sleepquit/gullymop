@@ -272,6 +272,11 @@ lines naming the map, credit and license. Public viewing works even for
 password rooms. Only the creator's browser (it holds the owner key) or a
 signed-in admin can change this; admins can unlist from the dashboard.
 
+Publishing also takes a picture of the whole map for its card (*Update
+picture* takes a new one). The list can be searched by name or author and
+sorted by activity, newest, name or size; an open public map refreshes every
+20 seconds while its room changes.
+
 ### Admin
 
 Admins can persist rooms (so they never expire), unlist public maps and delete

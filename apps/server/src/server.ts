@@ -334,11 +334,26 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     if (!publicLimiter.take(clientIp(req))) throw new RoomError(429, "Too many requests. Wait a moment.");
     if (path === "/api/public") return sendJson(res, 200, { maps: manager.listPublic() });
 
-    const m = /^\/api\/public\/([A-Za-z0-9]+)(?:\/(download)|\/textures\/([0-9a-f]{64}))?$/.exec(path);
+    const m = /^\/api\/public\/([A-Za-z0-9]+)(?:\/(download)|\/textures\/([0-9a-f]{64})|\/thumbnail\/([0-9a-f]{64}))?$/.exec(path);
     const room = m ? manager.get(m[1]!) : undefined;
     const summary = room ? manager.publicSummary(room) : null;
     if (!m || !room || !summary) throw new RoomError(404, "That public map does not exist (it may have expired or been unlisted).");
     const license = licenseById(summary.license);
+
+    if (m[4]) {
+      const ext = (["webp", "png", "jpg"] as const).find((x) => manager.blobs.has(m[4]!, x));
+      const data = summary.thumb === m[4] && ext ? manager.blobs.read(m[4], ext) : null;
+      if (!ext || !data) throw new RoomError(404, "No such picture.");
+      res.writeHead(200, {
+        "Content-Type": CONTENT_TYPES[ext],
+        "Content-Length": data.length,
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'",
+      });
+      res.end(data);
+      return;
+    }
 
     if (m[3]) {
       const entry = [...textureManifest(room.doc).values()].find((e) => e.hash === m[3]);
@@ -427,6 +442,23 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
     const tex = /^\/api\/rooms\/([A-Za-z0-9]+)\/textures(?:\/([0-9a-f]{64}))?$/.exec(path);
     if (tex) return handleTextures(req, res, tex[1]!, tex[2]);
+
+    const thumb = /^\/api\/rooms\/([A-Za-z0-9]+)\/thumbnail$/.exec(path);
+    if (thumb && method === "PUT") {
+      const room = manager.get(thumb[1]!);
+      if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
+      const key = req.headers["x-owner-key"];
+      const owner = manager.isOwner(room, Array.isArray(key) ? key[0] : key);
+      const admin = req.headers["x-gullymop"] === "1" && adminOrNull(req) !== null;
+      if (!owner && !admin) throw new RoomError(403, "Only the room owner can set the map's picture.");
+      const body = await readBody(req, 512 * 1024);
+      const ext = sniffImage(body, false);
+      const dims = ext ? imageSize(body, ext) : null;
+      if (!ext || ext === "tga" || !dims) throw new RoomError(415, "The picture must be a PNG, JPEG or WebP image.");
+      if (dims.width > 1024 || dims.height > 1024) throw new RoomError(413, "The picture can be at most 1024 pixels wide and high.");
+      manager.setThumbnail(room, manager.blobs.put(body, ext));
+      return sendJson(res, 200, { room: manager.summary(room) });
+    }
 
     const report = /^\/api\/rooms\/([A-Za-z0-9]+)\/report$/.exec(path);
     if (report && method === "POST") {

@@ -446,6 +446,11 @@ function PublicMap(): JSX.Element | null {
         <button type="button" class="btn primary" onClick={() => void C.savePublicMap(on, license, author)}>
           Save
         </button>
+        {pub ? (
+          <button type="button" class="btn" title="Use what your 3D view shows now as the map's picture in Public maps" onClick={() => void C.updatePublicPicture()}>
+            Update picture
+          </button>
+        ) : null}
       </div>
     </>
   );

@@ -1048,6 +1048,26 @@ describe("public maps", () => {
     return api("PUT", `/api/rooms/${roomId}/public`, body, owner(key));
   }
 
+  it("shows a picture the owner sets, and keeps its file", async () => {
+    const PNG = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const { room, ownerKey } = await createRoom({ name: "Pictured" });
+    const put = (headers: Record<string, string>) =>
+      fetch(url(`/api/rooms/${room.id}/thumbnail`), { method: "PUT", headers, body: new Uint8Array(PNG) }).then((r) => r.status);
+    expect(await put({ "X-Owner-Key": ownerKey })).toBe(409); // not public yet
+    await api("PUT", `/api/rooms/${room.id}/public`, { enabled: true, license: "cc0", author: "" }, { "X-Owner-Key": ownerKey });
+    expect(await put({})).toBe(403);
+    expect(await put({ "X-Owner-Key": ownerKey })).toBe(200);
+    const [listed] = (await api("GET", "/api/public")).body.maps;
+    expect(listed.thumb).toMatch(/^[0-9a-f]{64}$/);
+    const img = await fetch(url(`/api/public/${room.id}/thumbnail/${listed.thumb}`));
+    expect(img.status).toBe(200);
+    expect(img.headers.get("content-type")).toBe("image/png");
+    expect(server.manager.collectBlobs(Date.now() + 2 * 3_600_000)).toBe(0);
+  });
+
   it("is off by default: a room is not listed or viewable as a public map", async () => {
     const { room } = await createRoom();
     expect((await api("GET", "/api/public")).body.maps).toEqual([]);

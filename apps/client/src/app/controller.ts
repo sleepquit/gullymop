@@ -31,6 +31,7 @@ import {
   listPublicMaps,
   listRooms,
   setPublicMap,
+  setPublicThumbnail,
 } from "../api";
 import { createDemoMap } from "../demo";
 import { buildScene, collectTextureNames } from "../meshbuild";
@@ -1004,6 +1005,24 @@ export const ownerKeyFor = (roomId: string): string | undefined => {
   }
 };
 
+/** Takes a picture of your 3D view for the map's card in Public maps. */
+export async function updatePublicPicture(quiet = false): Promise<void> {
+  const session = S.session.value;
+  if (!session) return;
+  try {
+    // The whole map, without your selection outline.
+    const bounds = S.built.value?.bounds ?? undefined;
+    viewer.setHighlight("self", new Float32Array(0), SELECTION_COLOR, "self");
+    const picture = await viewer.capture3D(480, 270, bounds);
+    updateHighlights();
+    if (!picture) return;
+    await setPublicThumbnail(session.roomId, ownerKeyFor(session.roomId), picture);
+    if (!quiet) S.notify("info", "The map's picture now shows your 3D view.");
+  } catch (e) {
+    S.notify("error", errorText(e));
+  }
+}
+
 export async function savePublicMap(on: boolean, license: string, author: string): Promise<void> {
   const session = S.session.value;
   if (!session) return;
@@ -1016,6 +1035,7 @@ export async function savePublicMap(on: boolean, license: string, author: string
     ).room;
     S.roomInfo.value = session.room;
     S.notify("info", on ? "Your map is now listed in Public maps." : "Your map is no longer public.");
+    if (on) await updatePublicPicture(true);
   } catch (e) {
     S.notify("error", errorText(e));
   }

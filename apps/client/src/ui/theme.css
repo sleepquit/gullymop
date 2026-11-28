@@ -1382,3 +1382,24 @@ select.field {
 .room-card .report {
   margin-left: auto;
 }
+.room-card .map-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border: 1px solid var(--bevel-dark, #6b7f7c);
+  margin-bottom: 6px;
+  background: #1b2221;
+}
+.public-tools {
+  margin-bottom: 8px;
+}
+/* A small picture beside the text of a public map card. */
+.room-card:has(.map-thumb) {
+  display: flow-root;
+}
+.room-card .map-thumb {
+  float: left;
+  width: 176px;
+  margin: 0 12px 0 0;
+}

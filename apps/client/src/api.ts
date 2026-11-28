@@ -170,7 +170,20 @@ export interface PublicMapSummary {
   expiresAt: number | null;
   pinned: boolean;
   publishedAt: number;
+  /** Hash of the map's picture, if it has one. */
+  thumb: string | null;
 }
+
+export const setPublicThumbnail = (roomId: string, ownerKey: string | undefined, picture: Blob): Promise<{ room: RoomSummary }> =>
+  fetch(`/api/rooms/${roomId}/thumbnail`, {
+    method: "PUT",
+    headers: { ...(ownerKey ? { "X-Owner-Key": ownerKey } : {}), ...ADMIN },
+    body: picture,
+  }).then(async (r) => {
+    const j = (await r.json()) as { room: RoomSummary; error?: string };
+    if (!r.ok) throw new ApiError(r.status, j.error ?? "Could not save the picture.");
+    return j;
+  });
 
 export const listPublicMaps = (): Promise<{ maps: PublicMapSummary[] }> => call("GET", "/api/public");
 

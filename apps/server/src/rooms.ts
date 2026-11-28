@@ -301,6 +301,8 @@ export interface PublicInfo {
   /** Credit line shown with the map (and in the downloaded file). */
   author: string;
   publishedAt: number;
+  /** Picture of the map (an uploaded file's hash), shown in Public maps. */
+  thumb?: string;
 }
 
 export interface PublicMapSummary {
@@ -319,6 +321,7 @@ export interface PublicMapSummary {
   expiresAt: number | null;
   pinned: boolean;
   publishedAt: number;
+  thumb: string | null;
 }
 
 export function cleanName(raw: unknown, fallback: string, max = 60): string {
@@ -728,6 +731,7 @@ export class RoomManager {
       if (room.loaded || !room.meta.stats) for (const entry of textureManifest(room.doc).values()) hashes.add(entry.hash);
       else for (const h of room.meta.stats.textureHashes) hashes.add(h);
       for (const cp of room.meta.checkpoints ?? []) for (const h of cp.hashes) hashes.add(h);
+      if (room.meta.publicMap?.thumb) hashes.add(room.meta.publicMap.thumb);
     }
     return hashes;
   }
@@ -756,7 +760,8 @@ export class RoomManager {
   /** Lists or unlists the room's map in public maps. */
   setPublic(room: Room, info: { license: string; author: string } | null): void {
     if (info) {
-      room.meta.publicMap = { license: info.license, author: info.author, publishedAt: room.meta.publicMap?.publishedAt ?? Date.now() };
+      const old = room.meta.publicMap;
+      room.meta.publicMap = { license: info.license, author: info.author, publishedAt: old?.publishedAt ?? Date.now(), ...(old?.thumb ? { thumb: old.thumb } : {}) };
     } else {
       delete room.meta.publicMap;
     }
@@ -783,6 +788,7 @@ export class RoomManager {
       expiresAt: room.meta.pinned ? null : room.meta.lastActivity + this.config.idleDays * 86_400_000,
       pinned: room.meta.pinned,
       publishedAt: pub.publishedAt,
+      thumb: pub.thumb ?? null,
     };
   }
 
@@ -791,6 +797,13 @@ export class RoomManager {
       .map((r) => this.publicSummary(r))
       .filter((p): p is PublicMapSummary => p !== null)
       .sort((a, b) => b.lastActivity - a.lastActivity);
+  }
+
+  /** Sets the public map's picture (the room must be public). */
+  setThumbnail(room: Room, hash: string): void {
+    if (!room.meta.publicMap) throw new RoomError(409, "Make the map public first.");
+    room.meta.publicMap.thumb = hash;
+    this.saveNow(room);
   }
 
   /** Admin: keep a room forever (or let it expire again). */

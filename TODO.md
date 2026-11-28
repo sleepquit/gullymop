@@ -54,7 +54,6 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Public maps
 
-- Thumbnails, search/sort.
 
 ## Performance
 

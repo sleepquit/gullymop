@@ -148,14 +148,34 @@ function RoomCard(props: { room: RoomSummary }): JSX.Element {
 
 function PublicList(): JSX.Element {
   const maps = S.publicMaps.value;
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<"recent" | "new" | "name" | "size">("recent");
   if (!maps) return <div class="room-empty">Loading…</div>;
   if (maps.length === 0) return <div class="room-empty">No public maps yet.</div>;
+  const q = query.trim().toLowerCase();
+  const shown = maps
+    .filter((m) => !q || m.name.toLowerCase().includes(q) || m.author.toLowerCase().includes(q))
+    .sort((a, b) =>
+      sort === "name" ? a.name.localeCompare(b.name) : sort === "size" ? b.brushes - a.brushes : sort === "new" ? b.publishedAt - a.publishedAt : b.lastActivity - a.lastActivity,
+    );
   return (
-    <ul class="room-cards">
-      {maps.map((m) => (
-        <PublicCard key={m.id} map={m} />
-      ))}
-    </ul>
+    <>
+      <div class="row public-tools">
+        <input class="field" style={{ flex: 1 }} placeholder="Search by name or author" value={query} onInput={(e) => setQuery((e.currentTarget as HTMLInputElement).value)} aria-label="Search public maps" />
+        <select class="field" value={sort} onChange={(e) => setSort((e.currentTarget as HTMLSelectElement).value as typeof sort)} aria-label="Sort public maps">
+          <option value="recent">Recently active</option>
+          <option value="new">Newest</option>
+          <option value="name">Name</option>
+          <option value="size">Biggest</option>
+        </select>
+      </div>
+      {shown.length === 0 ? <div class="room-empty">No public maps match.</div> : null}
+      <ul class="room-cards">
+        {shown.map((m) => (
+          <PublicCard key={m.id} map={m} />
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -171,6 +191,7 @@ function PublicCard(props: { map: PublicMapSummary }): JSX.Element {
   ].filter(Boolean);
   return (
     <li class="room-card">
+      {m.thumb ? <img class="map-thumb" src={`/api/public/${m.id}/thumbnail/${m.thumb}`} alt={`Picture of ${m.name}`} loading="lazy" /> : null}
       <div class="top">
         <span class="title">{m.name}</span>
         <span class="badge-pill">{license?.label ?? m.license}</span>

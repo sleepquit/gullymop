@@ -510,6 +510,8 @@ export class MapViewer {
   // ---- compass: which way X, Y and Z point, in the 3D view's corner ----------------------------
 
   private compass: { scene: THREE.Scene; camera: THREE.OrthographicCamera } | null = null;
+  /** True while taking a picture (no compass in it). */
+  private capturing = false;
 
   private renderCompass(x: number, y: number): void {
     if (!this.compass) {
@@ -563,7 +565,7 @@ export class MapViewer {
         this.camera3d.aspect = rect.w / rect.h;
         this.camera3d.updateProjectionMatrix();
         r.render(this.scene, this.camera3d);
-        this.renderCompass(rect.x, y);
+        if (!this.capturing) this.renderCompass(rect.x, y);
       } else {
         r.clear();
         const cam = this.place2D(rect.kind, rect.w, rect.h);
@@ -1334,6 +1336,53 @@ export class MapViewer {
   }
 
   /** Renders one frame immediately (used by tests and screenshots). */
+  /**
+   * A picture of the 3D view, cropped to `w`×`h` (for public map thumbnails).
+   * With `frame`, the camera looks at those bounds from above and to the side
+   * for the picture, then goes back where it was.
+   */
+  async capture3D(w: number, h: number, frame?: Bounds): Promise<Blob | null> {
+    const rect = this.rects.find((r) => r.kind === "3d");
+    if (!rect) return null;
+    const saved = { pos: this.camera3d.position.clone(), yaw: this.yaw, pitch: this.pitch, aspect: this.camera3d.aspect };
+    if (frame) {
+      const c = new THREE.Vector3((frame.min[0] + frame.max[0]) / 2, (frame.min[1] + frame.max[1]) / 2, (frame.min[2] + frame.max[2]) / 2);
+      const radius = Math.max(64, Math.hypot(frame.max[0] - frame.min[0], frame.max[1] - frame.min[1], frame.max[2] - frame.min[2]) / 2);
+      this.yaw = Math.PI / 4; // looking north-east
+      this.pitch = -0.55;
+      const fov = (this.camera3d.fov * Math.PI) / 180;
+      const dist = radius / Math.sin(fov / 2) * 0.9;
+      this.camera3d.position.copy(c).addScaledVector(this.lookDirection(), -dist);
+      this.applyLook();
+    }
+    this.capturing = true;
+    this.renderNow();
+    this.capturing = false;
+    const src = this.renderer.domElement;
+    const scale = src.width / Math.max(1, this.el.clientWidth);
+    // Crop the pane to the wanted aspect, around its middle.
+    let sw = rect.w * scale;
+    let sh = rect.h * scale;
+    if (sw / sh > w / h) sw = sh * (w / h);
+    else sh = sw / (w / h);
+    const sx = rect.x * scale + (rect.w * scale - sw) / 2;
+    const sy = rect.y * scale + (rect.h * scale - sh) / 2;
+    const out = document.createElement("canvas");
+    out.width = w;
+    out.height = h;
+    out.getContext("2d")!.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+    if (frame) {
+      this.camera3d.position.copy(saved.pos);
+      this.yaw = saved.yaw;
+      this.pitch = saved.pitch;
+      this.applyLook();
+      this.renderNow();
+    }
+    const webp = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/webp", 0.82));
+    if (webp && webp.type === "image/webp") return webp;
+    return new Promise((resolve) => out.toBlob(resolve, "image/png"));
+  }
+
   renderNow(): void {
     this.animateGhosts(1);
     this.render();
