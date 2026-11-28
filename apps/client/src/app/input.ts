@@ -363,7 +363,8 @@ function onWheel(e: WheelEvent): void {
     }
     const hit = viewer.pickAll("3d", e.clientX, e.clientY)[0];
     const distance = hit ? hit.distance : 512;
-    viewer.dolly(steps * Math.max(16, distance * 0.15));
+    const toward = S.wheelTowardCursor.value ? viewer.rayDirection(e.clientX, e.clientY) : undefined;
+    viewer.dolly(steps * Math.max(16, distance * 0.15), toward);
     return;
   }
   viewer.zoom2DAt(pane.kind, e.clientX, e.clientY, Math.pow(1.2, steps));

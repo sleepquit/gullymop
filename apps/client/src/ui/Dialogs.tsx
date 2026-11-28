@@ -1,7 +1,8 @@
 import type { JSX } from "preact";
-import { ACTIONS, MENUS, type MenuItem } from "../app/actions";
+import { ACTIONS, MENUS, keysFor, type MenuItem } from "../app/actions";
 import * as S from "../app/store";
 import { formatChord } from "../keymap";
+import { Preferences } from "./Preferences";
 import { Dialog } from "./widgets";
 
 const MOUSE: Array<[string, string]> = [
@@ -32,7 +33,7 @@ export function Dialogs(): JSX.Element | null {
   };
   if (d === "shortcuts") {
     const inMenus = new Set(MENUS.flatMap((m) => flatten(m.items)));
-    const mapControls = [...ACTIONS.values()].filter((a) => !inMenus.has(a.id) && a.keys?.length);
+    const mapControls = [...ACTIONS.values()].filter((a) => !inMenus.has(a.id) && keysFor(a).length);
     return (
       <Dialog title="Keyboard and Mouse" onClose={close} width={720} buttons={<button type="button" class="btn" onClick={close}>Close</button>}>
         <p class="hint">These follow TrenchBroom's defaults, so your hands already know them.</p>
@@ -53,11 +54,11 @@ export function Dialogs(): JSX.Element | null {
             {mapControls.map((a) => (
               <tr>
                 <td>{a.label}</td>
-                <td class="keys">{a.keys!.map(formatChord).join(", ")}</td>
+                <td class="keys">{keysFor(a).map(formatChord).join(", ")}</td>
               </tr>
             ))}
             {MENUS.map((m) => {
-              const ids = flatten(m.items).filter((id) => ACTIONS.get(id)?.keys?.length);
+              const ids = flatten(m.items).filter((id) => keysFor(ACTIONS.get(id)!).length);
               if (ids.length === 0) return null;
               return (
                 <>
@@ -69,7 +70,7 @@ export function Dialogs(): JSX.Element | null {
                     return (
                       <tr>
                         <td>{a.label}</td>
-                        <td class="keys">{a.keys!.map(formatChord).join(", ")}</td>
+                        <td class="keys">{keysFor(a).map(formatChord).join(", ")}</td>
                       </tr>
                     );
                   })}
@@ -81,6 +82,7 @@ export function Dialogs(): JSX.Element | null {
       </Dialog>
     );
   }
+  if (d === "preferences") return <Preferences onClose={close} />;
   if (d === "about") {
     return (
       <Dialog title="About Gullymop" onClose={close} buttons={<button type="button" class="btn" onClick={close}>Close</button>}>

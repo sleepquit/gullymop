@@ -312,6 +312,23 @@ export class MapViewer {
   private last = performance.now();
   private raycaster = new THREE.Raycaster();
   private lastSent = { time: 0, pos: new THREE.Vector3(1e9, 0, 0), dir: new THREE.Vector3() };
+  /** Set when something changed; the views only redraw then (saves battery when idle). */
+  private dirty = true;
+  private rectKey = "";
+  /** Look sensitivity multiplier and whether up/down is inverted (Preferences). */
+  lookSensitivity = 1;
+  invertLook = false;
+
+  /** Asks for a redraw on the next frame. */
+  invalidate(): void {
+    this.dirty = true;
+  }
+
+  setFov(degrees: number): void {
+    this.camera3d.fov = degrees;
+    this.camera3d.updateProjectionMatrix();
+    this.invalidate();
+  }
 
   constructor() {
     this.el = document.createElement("div");
@@ -395,6 +412,7 @@ export class MapViewer {
 
   /** The pane frames laid out by the editor; the canvas draws into their rectangles. */
   setPanes(panes: Array<{ kind: PaneKind; el: HTMLElement }>): void {
+    this.invalidate();
     this.paneEls = panes;
     if (!panes.some((p) => p.kind === this.focused) && panes[0]) this.focused = panes[0].kind;
   }
@@ -435,6 +453,7 @@ export class MapViewer {
   }
 
   private resize(): void {
+    this.invalidate();
     const w = Math.max(1, this.el.clientWidth);
     const h = Math.max(1, this.el.clientHeight);
     this.renderer.setSize(w, h);
@@ -446,14 +465,21 @@ export class MapViewer {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
-    this.fly(dt);
-    this.animateGhosts(dt);
+    if (this.fly(dt)) this.dirty = true;
+    if (this.animateGhosts(dt)) this.dirty = true;
     this.reportCamera(now);
+    this.updateRects();
+    const key = this.rects.map((r) => `${r.kind}:${r.x},${r.y},${r.w},${r.h}`).join("|");
+    if (key !== this.rectKey) {
+      this.rectKey = key;
+      this.dirty = true;
+    }
+    if (!this.dirty) return;
+    this.dirty = false;
     this.render();
   }
 
   private render(): void {
-    this.updateRects();
     const r = this.renderer;
     const fullH = this.el.clientHeight;
     r.setScissorTest(false);
@@ -542,14 +568,16 @@ export class MapViewer {
   }
 
   private applyLook(): void {
+    this.invalidate();
     this.camera3d.lookAt(this.camera3d.position.clone().add(this.lookDirection()));
     this.camera3d.updateMatrixWorld();
   }
 
   /** Right mouse drag: turn the camera in place. */
   look(dx: number, dy: number): void {
-    this.yaw -= dx * 0.004;
-    this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy * 0.004));
+    const s = 0.004 * this.lookSensitivity;
+    this.yaw -= dx * s;
+    this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy * s * (this.invertLook ? -1 : 1)));
     this.applyLook();
   }
 
@@ -572,6 +600,7 @@ export class MapViewer {
 
   /** Middle drag: slide sideways and up/down. `distance` keeps the grabbed point under the cursor. */
   pan3D(dx: number, dy: number, distance: number, paneHeight: number): void {
+    this.invalidate();
     const perPixel = (2 * distance * Math.tan((this.camera3d.fov * Math.PI) / 360)) / Math.max(1, paneHeight);
     const right = new THREE.Vector3().setFromMatrixColumn(this.camera3d.matrixWorld, 0);
     const up = new THREE.Vector3().setFromMatrixColumn(this.camera3d.matrixWorld, 1);
@@ -581,6 +610,7 @@ export class MapViewer {
 
   /** Wheel: move along the view direction (or towards `toward`, a direction). */
   dolly(amount: number, toward?: THREE.Vector3): void {
+    this.invalidate();
     const d = toward ?? this.lookDirection();
     this.camera3d.position.addScaledVector(d, amount);
     this.camera3d.updateMatrixWorld();
@@ -592,8 +622,8 @@ export class MapViewer {
     return this.raycaster.ray.direction.clone();
   }
 
-  private fly(dt: number): void {
-    if (this.keys.size === 0 || this.focused !== "3d") return;
+  private fly(dt: number): boolean {
+    if (this.keys.size === 0 || this.focused !== "3d") return false;
     const forward = this.lookDirection();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 0, 1)).normalize();
     const move = new THREE.Vector3();
@@ -603,11 +633,12 @@ export class MapViewer {
     if (this.keys.has("KeyA")) move.sub(right);
     if (this.keys.has("KeyQ")) move.z += 1;
     if (this.keys.has("KeyX")) move.z -= 1;
-    if (move.lengthSq() === 0) return;
+    if (move.lengthSq() === 0) return false;
     const boost = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? 2.5 : 1;
     move.normalize().multiplyScalar(this.flySpeed * boost * dt);
     this.camera3d.position.add(move);
     this.camera3d.updateMatrixWorld();
+    return true;
   }
 
   /** Right drag + wheel adjusts the fly speed, as in TrenchBroom. */
@@ -623,10 +654,12 @@ export class MapViewer {
   // ---- 2D cameras ---------------------------------------------------------------
 
   pan2D(kind: View2D, dx: number, dy: number): void {
+    this.invalidate();
     this.center2d = pan2D(kind, this.center2d, this.zoom2d, dx, dy);
   }
 
   zoom2DAt(kind: View2D, clientX: number, clientY: number, factor: number): void {
+    this.invalidate();
     const r = this.paneRect(kind);
     if (!r) return;
     const z = zoomAt(kind, this.center2d, this.zoom2d, clientX - r.x, clientY - r.y, r.w, r.h, factor);
@@ -645,6 +678,7 @@ export class MapViewer {
 
   /** Replaces what is shown. `hiddenLayers` start invisible. */
   setContent(built: BuiltScene, textures: TextureLibrary, hiddenLayers: Set<string>, options: { keepCamera?: boolean } = {}): void {
+    this.invalidate();
     this.clearContent();
     const materialFor = new Map<string, THREE.MeshLambertMaterial>();
     const material = (name: string): THREE.MeshLambertMaterial => {
@@ -763,6 +797,7 @@ export class MapViewer {
   }
 
   clear(): void {
+    this.invalidate();
     this.clearContent();
     this.sceneSize = 1000;
   }
@@ -776,16 +811,19 @@ export class MapViewer {
   }
 
   setLayerVisible(layerId: string, visible: boolean): void {
+    this.invalidate();
     const g = this.layerGroups.get(layerId);
     if (g) g.visible = visible;
   }
 
   setWireframe(on: boolean): void {
+    this.invalidate();
     this.wireframe = on;
     for (const m of this.materials) m.wireframe = on;
   }
 
   setGrid(size: number, shown: boolean): void {
+    this.invalidate();
     this.gridSize = size;
     this.gridShown = shown;
   }
@@ -851,6 +889,7 @@ export class MapViewer {
    * is TrenchBroom's selection look: solid where visible, faint where hidden.
    */
   setHighlight(key: string, segments: Float32Array | null, color: number | string, style: HighlightStyle = "overlay"): void {
+    this.invalidate();
     const old = this.highlights.get(key);
     if (old) {
       this.overlay.remove(old);
@@ -889,6 +928,7 @@ export class MapViewer {
 
   /** Shows the box of a brush being drawn, or nothing. */
   setPreviewBox(bounds: Bounds | null): void {
+    this.invalidate();
     if (this.preview) {
       this.overlay.remove(this.preview);
       this.preview.traverse((o) => {
@@ -922,6 +962,7 @@ export class MapViewer {
   // ---- other people ------------------------------------------------------------------
 
   setGhosts(peers: GhostPeer[]): void {
+    this.invalidate();
     const keep = new Set(peers.map((p) => p.id));
     for (const [id, ghost] of this.ghosts) {
       if (keep.has(id)) continue;
@@ -946,10 +987,13 @@ export class MapViewer {
     }
   }
 
-  private animateGhosts(dt: number): void {
+  /** Moves ghosts toward where their people are; true while any is still moving. */
+  private animateGhosts(dt: number): boolean {
     const k = 1 - Math.exp(-dt * 14);
     const up = new THREE.Vector3(0, 1, 0);
+    let moving = false;
     for (const g of this.ghosts.values()) {
+      if (g.group2d.position.distanceToSquared(g.target) > 0.01 || g.dir.distanceToSquared(g.targetDir) > 1e-6) moving = true;
       const eye = new THREE.Vector3(g.target.x, g.target.y, g.target.z - GHOST_EYE_OFFSET);
       g.group3d.position.lerp(eye, k);
       g.group2d.position.lerp(g.target, k);
@@ -959,6 +1003,7 @@ export class MapViewer {
       // Hide a ghost that is right on top of our own camera, so we are not inside it.
       g.group3d.visible = g.group3d.position.distanceTo(this.camera3d.position) > GHOST_HEIGHT + 24;
     }
+    return moving;
   }
 
   // ---- framing ----------------------------------------------------------------------
@@ -969,6 +1014,7 @@ export class MapViewer {
 
   /** Shows all of `bounds` in every view. */
   frameBounds(bounds: Bounds | null): void {
+    this.invalidate();
     if (!bounds) {
       this.camera3d.position.set(400, -400, 300);
       this.yaw = Math.atan2(400, -400);
@@ -995,6 +1041,7 @@ export class MapViewer {
 
   /** Brings `bounds` into view: the 3D camera keeps its direction; the 2D views center on it. */
   focusOn(bounds: Bounds | Vec3): void {
+    this.invalidate();
     const b: Bounds = Array.isArray(bounds) ? { min: bounds, max: bounds } : bounds;
     const center = new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
     const radius = Math.max(this.extent(b) / 2, 48);

@@ -1,6 +1,7 @@
 import type { JSX } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { ui } from "../app/actions";
+import { setTabSide, ui } from "../app/actions";
+import { openContextMenu } from "./ContextMenu";
 import { addEntries, backToLobby, uploadTextures } from "../app/controller";
 import * as S from "../app/store";
 import { entriesFromFileList } from "../vfs";
@@ -20,6 +21,7 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 /** The main window, laid out like TrenchBroom's. */
 export function Editor(): JSX.Element {
   const [inspectorWidth, setInspectorWidth] = useState(() => Number(localStorage.getItem("gullymop.inspectorWidth")) || 340);
+  const [leftWidth, setLeftWidth] = useState(() => Number(localStorage.getItem("gullymop.leftWidth")) || 300);
   const [infoHeight, setInfoHeight] = useState(() => Number(localStorage.getItem("gullymop.infoHeight")) || 190);
   const folderInput = useRef<HTMLInputElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
@@ -32,8 +34,10 @@ export function Editor(): JSX.Element {
   }, []);
   useEffect(() => localStorage.setItem("gullymop.inspectorWidth", String(inspectorWidth)), [inspectorWidth]);
   useEffect(() => localStorage.setItem("gullymop.infoHeight", String(infoHeight)), [infoHeight]);
+  useEffect(() => localStorage.setItem("gullymop.leftWidth", String(leftWidth)), [leftWidth]);
 
   const dragInspector = useCallback((d: number) => setInspectorWidth((w) => clamp(w - d, 240, 640)), []);
+  const dragLeft = useCallback((d: number) => setLeftWidth((w) => clamp(w + d, 240, 640)), []);
   const dragInfo = useCallback((d: number) => setInfoHeight((h) => clamp(h - d, 90, 520)), []);
 
   const roomName = S.roomInfo.value?.name;
@@ -44,7 +48,14 @@ export function Editor(): JSX.Element {
 
   const showInspector = S.showInspector.value;
   const showInfo = S.showInfo.value;
-  const tab = S.inspectorTab.value;
+  const sides = S.tabSide.value;
+  const hasLeft = showInspector && S.TAB_IDS.some((t) => sides[t] === "left");
+  const hasRight = showInspector && S.TAB_IDS.some((t) => sides[t] === "right");
+  const columns = [
+    ...(hasLeft ? [`${leftWidth}px`, "6px"] : []),
+    "minmax(0, 1fr)",
+    ...(hasRight ? ["6px", `${inspectorWidth}px`] : []),
+  ].join(" ");
 
   return (
     <div class="editor">
@@ -64,29 +75,16 @@ export function Editor(): JSX.Element {
       </div>
       <MenuBar />
       {S.showToolbar.value ? <Toolbar /> : <div />}
-      <div class="workspace" style={{ gridTemplateColumns: showInspector ? `minmax(0, 1fr) 6px ${inspectorWidth}px` : "minmax(0, 1fr)" }}>
+      <div class="workspace" style={{ gridTemplateColumns: columns }}>
+        {hasLeft ? <Dock side="left" /> : null}
+        {hasLeft ? <Splitter direction="v" onDrag={dragLeft} label="Resize left dock" /> : null}
         <div class="viewcol" style={{ gridTemplateRows: showInfo ? `minmax(0, 1fr) 6px ${infoHeight}px` : "minmax(0, 1fr)" }}>
           <ViewArea />
           {showInfo ? <Splitter direction="h" onDrag={dragInfo} label="Resize info panel" /> : null}
           {showInfo ? <InfoPanel /> : null}
         </div>
-        {showInspector ? <Splitter direction="v" onDrag={dragInspector} label="Resize inspector" /> : null}
-        {showInspector ? (
-          <aside class="dock" aria-label="Inspector">
-            <Tabs
-              label="Inspector"
-              value={tab}
-              onChange={(t) => (S.inspectorTab.value = t)}
-              tabs={[
-                { id: "map", label: "Map" },
-                { id: "entity", label: "Entity" },
-                { id: "face", label: "Face" },
-                { id: "room", label: "Room" },
-              ]}
-            />
-            <div class="dock-body">{tab === "map" ? <MapTab /> : tab === "entity" ? <EntityTab /> : tab === "face" ? <FaceTab /> : <RoomTab />}</div>
-          </aside>
-        ) : null}
+        {hasRight ? <Splitter direction="v" onDrag={dragInspector} label="Resize inspector" /> : null}
+        {hasRight ? <Dock side="right" /> : null}
       </div>
       <StatusBar />
 
@@ -127,5 +125,53 @@ export function Editor(): JSX.Element {
         }}
       />
     </div>
+  );
+}
+
+const TAB_LABELS: Record<S.InspectorTab, string> = { map: "Map", entity: "Entity", face: "Face", room: "Room" };
+
+/**
+ * An inspector dock. Tabs live on the right by default (TrenchBroom); each
+ * can be moved to the left dock with the arrow button, a right click on the
+ * tab, or in Preferences.
+ */
+function Dock(props: { side: S.DockSide }): JSX.Element {
+  const sides = S.tabSide.value;
+  const tabs = S.TAB_IDS.filter((t) => sides[t] === props.side);
+  const active = props.side === "left" ? S.leftTab : S.inspectorTab;
+  const tab = tabs.includes(active.value) ? active.value : tabs[0]!;
+  const other: S.DockSide = props.side === "left" ? "right" : "left";
+  const arrow = props.side === "left" ? "▸" : "◂";
+  return (
+    <aside class="dock" aria-label={props.side === "left" ? "Left dock" : "Inspector"}>
+      <div class="dock-tabs">
+        {props.side === "right" ? (
+          <button type="button" class="btn dock-move" title={`Move the ${TAB_LABELS[tab]} tab to the left dock`} aria-label={`Move ${TAB_LABELS[tab]} tab to the left dock`} onClick={() => setTabSide(tab, other)}>
+            {arrow}
+          </button>
+        ) : null}
+        <div
+          onContextMenu={(e) => {
+            const target = (e.target as HTMLElement).closest("[role=tab]") as HTMLElement | null;
+            const id = (target?.dataset["tab"] as S.InspectorTab | undefined) ?? tab;
+            openContextMenu(e, [
+              { label: `Move ${TAB_LABELS[id]} to the left dock`, disabled: props.side === "left", run: () => setTabSide(id, "left") },
+              { label: `Move ${TAB_LABELS[id]} to the right dock`, disabled: props.side === "right", run: () => setTabSide(id, "right") },
+              { separator: true, label: "" },
+              { label: "Preferences…", run: () => (S.dialog.value = "preferences") },
+            ]);
+          }}
+          style={{ flex: 1, minWidth: 0 }}
+        >
+          <Tabs label={props.side === "left" ? "Left dock" : "Inspector"} value={tab} onChange={(t) => (active.value = t)} tabs={tabs.map((t) => ({ id: t, label: TAB_LABELS[t] }))} />
+        </div>
+        {props.side === "left" ? (
+          <button type="button" class="btn dock-move" title={`Move the ${TAB_LABELS[tab]} tab to the right dock`} aria-label={`Move ${TAB_LABELS[tab]} tab to the right dock`} onClick={() => setTabSide(tab, other)}>
+            {arrow}
+          </button>
+        ) : null}
+      </div>
+      <div class="dock-body">{tab === "map" ? <MapTab /> : tab === "entity" ? <EntityTab /> : tab === "face" ? <FaceTab /> : <RoomTab />}</div>
+    </aside>
   );
 }

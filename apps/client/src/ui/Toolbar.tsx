@@ -1,5 +1,6 @@
 import type { JSX } from "preact";
-import { action } from "../app/actions";
+import { action, setToolbarAlign } from "../app/actions";
+import { openContextMenu } from "./ContextMenu";
 import { exportMap } from "../app/controller";
 import { setGrid } from "../app/edit";
 import * as S from "../app/store";
@@ -41,8 +42,21 @@ function ToolButton(props: { id: string; icon: string; letter: string }): JSX.El
 
 export function Toolbar(): JSX.Element {
   const session = S.session.value;
+  const align = S.toolbarAlign.value;
   return (
-    <div class="toolbar" role="toolbar" aria-label="Tools">
+    <div
+      class={`toolbar ${align}`}
+      role="toolbar"
+      aria-label="Tools"
+      onContextMenu={(e) =>
+        openContextMenu(e, [
+          { label: "Center the toolbar", checked: align === "center", run: () => setToolbarAlign("center") },
+          { label: "Align left (TrenchBroom)", checked: align === "left", run: () => setToolbarAlign("left") },
+        ])
+      }
+    >
+      {align === "center" ? <div aria-hidden="true" /> : null}
+      <div class="tools">
       <div class="toolgroup">
         <button
           type="button"
@@ -78,6 +92,7 @@ export function Toolbar(): JSX.Element {
           ))}
         </select>
       </label>
+      </div>
       <div class="end">
         {session ? (
           <div class="presence" aria-label="People in this room">

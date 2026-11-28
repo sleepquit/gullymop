@@ -92,6 +92,7 @@ const list: Action[] = [
     run: () => void C.shareLocal(),
     enabled: () => !inRoom() && hasDoc() && S.serverConfig.value !== undefined,
   },
+  { id: "file.preferences", label: "Preferences…", keys: ["Ctrl+,"], run: () => (S.dialog.value = "preferences") },
   { id: "file.lobby", label: "Back to Lobby", run: () => C.backToLobby() },
 
   // Edit
@@ -215,9 +216,28 @@ export function action(id: string): Action {
   return a;
 }
 
+/** Shows a tab in whichever dock it lives in. */
 export function showTab(tab: S.InspectorTab): void {
-  S.inspectorTab.value = tab;
+  if (S.tabSide.value[tab] === "left") S.leftTab.value = tab;
+  else S.inspectorTab.value = tab;
   if (!S.showInspector.value) toggle(S.showInspector, "showInspector");
+}
+
+/** Moves an inspector tab to the other dock and shows it there. */
+export function setTabSide(tab: S.InspectorTab, side: S.DockSide): void {
+  const next = { ...S.tabSide.value, [tab]: side };
+  S.tabSide.value = next;
+  S.persist("tabSide", next);
+  showTab(tab);
+  // Keep the dock it left on a tab that is still there.
+  const remaining = S.TAB_IDS.filter((t) => next[t] !== side);
+  const other = side === "left" ? S.inspectorTab : S.leftTab;
+  if (!remaining.includes(other.value) && remaining[0]) other.value = remaining[0];
+}
+
+export function setToolbarAlign(align: "center" | "left"): void {
+  S.toolbarAlign.value = align;
+  S.persist("toolbarAlign", align);
 }
 
 export function showInfoTab(tab: S.InfoTab): void {
@@ -230,7 +250,7 @@ export function showInfoTab(tab: S.InfoTab): void {
 export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
   {
     title: "File",
-    items: ["file.openFolder", "file.openFiles", "file.demo", "-", "file.download", "file.startRoom", "-", "file.lobby"],
+    items: ["file.openFolder", "file.openFiles", "file.demo", "-", "file.download", "file.startRoom", "-", "file.preferences", "-", "file.lobby"],
   },
   {
     title: "Edit",
@@ -300,8 +320,50 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
 
 // ---- keyboard --------------------------------------------------------------------
 
-const chords: Array<{ chord: Chord; action: Action }> = [];
-for (const a of list) for (const k of a.keys ?? []) chords.push({ chord: parseChord(k), action: a });
+/** The keys bound to an action: the user's own, else TrenchBroom's default. */
+export function keysFor(a: Action): string[] {
+  return S.keyOverrides.value[a.id] ?? a.keys ?? [];
+}
+
+let chords: Array<{ chord: Chord; action: Action }> = [];
+function rebuildChords(): void {
+  chords = [];
+  for (const a of list) for (const k of keysFor(a)) chords.push({ chord: parseChord(k), action: a });
+}
+rebuildChords();
+
+/** Which action already uses a chord (for conflict warnings). */
+export function actionUsing(chordText: string, except?: string): Action | undefined {
+  const c = parseChord(chordText);
+  return list.find(
+    (a) => a.id !== except && keysFor(a).some((k) => {
+      const o = parseChord(k);
+      return o.key === c.key && o.ctrl === c.ctrl && o.shift === c.shift && o.alt === c.alt;
+    }),
+  );
+}
+
+/** Sets an action's keys (null restores the default). A chord taken from another action is removed there. */
+export function setKeys(id: string, keys: string[] | null): void {
+  const next = { ...S.keyOverrides.value };
+  if (keys === null) delete next[id];
+  else {
+    next[id] = keys;
+    for (const k of keys) {
+      const other = actionUsing(k, id);
+      if (other) next[other.id] = keysFor(other).filter((x) => x !== k);
+    }
+  }
+  S.keyOverrides.value = next;
+  S.persist("keys", next);
+  rebuildChords();
+}
+
+export function resetAllKeys(): void {
+  S.keyOverrides.value = {};
+  S.persist("keys", {});
+  rebuildChords();
+}
 
 function typing(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;

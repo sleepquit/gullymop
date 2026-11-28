@@ -86,6 +86,27 @@ export const focusedPane = signal<PaneKind>("3d");
 export const showTextures = signal<boolean>(stored("showTextures", true));
 export const showFaces = signal<boolean>(stored("showFaces", true));
 export const inspectorTab = signal<InspectorTab>("entity");
+/** Active tab of the left dock (tabs can be moved to either side). */
+export const leftTab = signal<InspectorTab>("map");
+export type DockSide = "left" | "right";
+export const TAB_IDS: InspectorTab[] = ["map", "entity", "face", "room"];
+export const tabSide = signal<Record<InspectorTab, DockSide>>({
+  map: "right",
+  entity: "right",
+  face: "right",
+  room: "right",
+  ...stored<Partial<Record<InspectorTab, DockSide>>>("tabSide", {}),
+});
+/** Gullymop's own spin: the toolbar is centered unless the user wants TrenchBroom's left alignment. */
+export const toolbarAlign = signal<"center" | "left">(stored("toolbarAlign", "center"));
+
+// ---- mouse and camera preferences --------------------------------------------
+export const lookSensitivity = signal<number>(stored("lookSensitivity", 1));
+export const invertLook = signal<boolean>(stored("invertLook", false));
+export const fov = signal<number>(stored("fov", 90));
+export const wheelTowardCursor = signal<boolean>(stored("wheelTowardCursor", false));
+/** User key bindings, by action id (overrides the defaults). */
+export const keyOverrides = signal<Record<string, string[]>>(stored("keys", {}));
 export const infoTab = signal<InfoTab>("console");
 export const showInspector = signal<boolean>(stored("showInspector", true));
 export const showInfo = signal<boolean>(stored("showInfo", true));
@@ -145,5 +166,16 @@ export const canEdit = computed(() => {
 });
 export const isSpectator = computed(() => session.value?.role === "spectator");
 
+export interface ContextMenuItem {
+  label: string;
+  run?: () => void;
+  disabled?: boolean;
+  checked?: boolean;
+  separator?: boolean;
+  keys?: string;
+}
+/** A popup menu at a screen position (right click on tabs, the toolbar or a map view). */
+export const contextMenu = signal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+
 /** UI dialogs. */
-export const dialog = signal<null | "shortcuts" | "about" | "publicMap">(null);
+export const dialog = signal<null | "shortcuts" | "about" | "preferences">(null);

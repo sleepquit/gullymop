@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { MENUS, action, type MenuItem } from "../app/actions";
+import { MENUS, action, keysFor, type MenuItem } from "../app/actions";
 import * as S from "../app/store";
 import { formatChord } from "../keymap";
 
@@ -93,7 +93,7 @@ function Menu(props: { items: MenuItem[]; close: () => void }): JSX.Element {
           >
             <span class={checked === undefined ? "" : `menu-check${checked ? " on" : ""}`} />
             <span>{a.label}</span>
-            <span class="keys">{a.keys?.[0] ? formatChord(a.keys[0]) : ""}</span>
+            <span class="keys">{keysFor(a)[0] ? formatChord(keysFor(a)[0]!) : ""}</span>
             <span />
           </button>
         );

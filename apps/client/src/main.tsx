@@ -4,6 +4,7 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "./ui/theme.css";
 import { render } from "preact";
+import { effect } from "@preact/signals";
 import { installKeyboard } from "./app/actions";
 import * as C from "./app/controller";
 import * as E from "./app/edit";
@@ -11,6 +12,12 @@ import * as S from "./app/store";
 import { App } from "./ui/App";
 
 installKeyboard();
+// Camera preferences follow their signals.
+effect(() => {
+  C.viewer.setFov(S.fov.value);
+  C.viewer.lookSensitivity = S.lookSensitivity.value;
+  C.viewer.invertLook = S.invertLook.value;
+});
 render(<App />, document.getElementById("app")!);
 void C.boot();
 

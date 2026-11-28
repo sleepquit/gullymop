@@ -1,7 +1,7 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { formatChord } from "../keymap";
-import { action as findAction } from "../app/actions";
+import { action as findAction, keysFor } from "../app/actions";
 import * as S from "../app/store";
 
 /** A CDE window frame: rose title bar, raised body. */
@@ -55,7 +55,8 @@ export function ActionButton(props: { id: string; children?: ComponentChildren; 
   void S.canEdit.value;
   const enabled = a.enabled ? a.enabled() : true;
   const checked = a.checked?.() ?? false;
-  const keys = a.keys?.[0] ? ` (${formatChord(a.keys[0])})` : "";
+  const first = keysFor(a)[0];
+  const keys = first ? ` (${formatChord(first)})` : "";
   return (
     <button
       type="button"
@@ -85,6 +86,7 @@ export function Tabs<T extends string>(props: {
           <button
             type="button"
             role="tab"
+            data-tab={t.id}
             aria-selected={props.value === t.id}
             class={`tab${props.value === t.id ? " active" : ""}`}
             onClick={() => props.onChange(t.id)}

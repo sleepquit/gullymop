@@ -396,6 +396,11 @@ select.field {
   z-index: 40;
 }
 
+.context-menu {
+  z-index: 200;
+  min-width: 200px;
+}
+
 .menu .menu {
   top: -3px;
   left: 100%;
@@ -480,11 +485,50 @@ select.field {
   box-shadow: var(--sunken);
 }
 
+.toolbar .tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .toolbar .end {
   margin-left: auto;
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+/* Gullymop's default: tools centered, people and download on the right. */
+.toolbar.center {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.toolbar.center .tools {
+  justify-content: center;
+}
+
+.toolbar.center .end {
+  justify-self: end;
+}
+
+.dock-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.dock-tabs .tabs {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dock-move {
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
 }
 
 .presence {
