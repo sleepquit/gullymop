@@ -221,10 +221,10 @@ export function ungroupSelection(): void {
   setSelection(freed);
 }
 
-/** Ctrl+Alt+G: renames the selected group. */
-export function renameGroup(): void {
+/** Ctrl+Alt+G: renames the selected group (or the given one). */
+export function renameGroup(target?: Entity): void {
   const d = doc();
-  const g = d?.entities.find((e) => S.selection.value.entities.has(e.id) && getProperty(e, "_tb_type") === "_tb_group");
+  const g = target ?? d?.entities.find((e) => S.selection.value.entities.has(e.id) && getProperty(e, "_tb_type") === "_tb_group");
   if (!g) {
     S.notify("info", "Select a group to rename.");
     return;

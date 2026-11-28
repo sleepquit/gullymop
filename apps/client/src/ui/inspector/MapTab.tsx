@@ -1,6 +1,8 @@
 import type { JSX } from "preact";
 import { ui } from "../../app/actions";
-import { selectLocalMap, setLayerVisible } from "../../app/controller";
+import { selectLocalMap, setLayerVisible, setSelection } from "../../app/controller";
+import { getProperty } from "@gullymop/mapcore";
+import { linkIdOf } from "../../linked";
 import * as O from "../../app/organize";
 import * as S from "../../app/store";
 import { openContextMenu } from "../ContextMenu";
@@ -85,6 +87,8 @@ export function MapTab(): JSX.Element {
         </div>
       ) : null}
 
+      <GroupList />
+
       <SectionTitle>Map</SectionTitle>
       {doc && stats ? (
         <dl class="kv">
@@ -139,6 +143,68 @@ export function MapTab(): JSX.Element {
         Game files and textures stay on your computer. In a room, your folder adds textures and entity definitions for you only;
         upload textures in the Room tab to share them.
       </p>
+    </>
+  );
+}
+
+/** The map's groups, nested; click selects, double click opens, right click renames. */
+function GroupList(): JSX.Element | null {
+  const doc = S.currentDoc.value;
+  if (!doc) return null;
+  const groups = doc.entities.filter((e) => getProperty(e, "_tb_type") === "_tb_group");
+  if (groups.length === 0) return null;
+  const byParent = new Map<string, typeof groups>();
+  for (const g of groups) {
+    const parent = getProperty(g, "_tb_group") ?? "";
+    const list = byParent.get(parent) ?? [];
+    list.push(g);
+    byParent.set(parent, list);
+  }
+  const known = new Set(groups.map((g) => getProperty(g, "_tb_id") ?? ""));
+  const sel = S.selection.value.entities;
+  const rows: JSX.Element[] = [];
+  const seen = new Set<string>();
+  const walk = (parent: string, depth: number): void => {
+    for (const g of byParent.get(parent) ?? []) {
+      if (seen.has(g.id) || depth > 32) continue;
+      seen.add(g.id);
+      const name = getProperty(g, "_tb_name") || "Group";
+      const linked = linkIdOf(g);
+      const menu = (e: MouseEvent): void =>
+        openContextMenu(e, [
+          { label: "Select", run: () => setSelection({ entities: new Set([g.id]), brushes: new Set() }) },
+          { label: "Open", run: () => O.openGroup(g) },
+          { label: "Rename…", disabled: !S.canEdit.value, run: () => O.renameGroup(g) },
+        ]);
+      rows.push(
+        <li
+          class={sel.has(g.id) ? "selected" : "clickable"}
+          style={{ paddingLeft: `${4 + depth * 12}px` }}
+          onClick={() => setSelection({ entities: new Set([g.id]), brushes: new Set() })}
+          onDblClick={() => S.canEdit.value && O.renameGroup(g)}
+          onContextMenu={menu}
+          title="Click to select, double click to rename, right click for more"
+        >
+          <span class="grow">{name}</span>
+          {linked ? <span class="sub" title="Linked group">linked</span> : null}
+          {S.openGroupId.value === getProperty(g, "_tb_id") ? <span class="sub">open</span> : null}
+          <button type="button" class="btn small" aria-label={`More for ${name}`} onClick={(e) => { e.stopPropagation(); menu(e); }}>
+            ⋯
+          </button>
+        </li>,
+      );
+      walk(getProperty(g, "_tb_id") ?? "\0", depth + 1);
+    }
+  };
+  walk("", 0);
+  // Groups whose parent is missing still show, at the top level.
+  for (const [parent] of byParent) if (parent && !known.has(parent)) walk(parent, 0);
+  return (
+    <>
+      <SectionTitle count={groups.length}>Groups</SectionTitle>
+      <ul class="list layer-list" style={{ maxHeight: "200px" }}>
+        {rows}
+      </ul>
     </>
   );
 }
