@@ -1,0 +1,153 @@
+import type { JSX, RefObject } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { showInfoTab } from "../app/actions";
+import { sendChat, viewer } from "../app/controller";
+import * as S from "../app/store";
+import { colorFor } from "../session";
+import { Tabs } from "./widgets";
+
+/** TrenchBroom's info panel (console, issues), plus the room's chat. */
+export function InfoPanel(): JSX.Element {
+  const inRoom = S.session.value !== undefined;
+  const tab = !inRoom && S.infoTab.value === "chat" ? "console" : S.infoTab.value;
+  const problems = S.built.value?.problems ?? [];
+  return (
+    <div class="dock" style={{ height: "100%" }}>
+      <Tabs
+        label="Info panel"
+        value={tab}
+        onChange={(t) => showInfoTab(t)}
+        tabs={[
+          { id: "chat", label: "Chat", badge: S.unreadChat.value, hidden: !inRoom },
+          { id: "console", label: "Console", badge: S.unreadConsole.value },
+          { id: "issues", label: `Issues (${problems.length})` },
+        ]}
+      />
+      <div style={{ flex: 1, minHeight: 0, display: "flex", paddingTop: "6px" }}>
+        {tab === "chat" ? <Chat /> : tab === "console" ? <Console /> : <Issues />}
+      </div>
+    </div>
+  );
+}
+
+function useStickToBottom(dep: unknown): RefObject<HTMLUListElement | null> {
+  const ref = useRef<HTMLUListElement>(null);
+  const stick = useRef(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [dep]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onScroll = (): void => {
+      stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+    };
+    el.addEventListener("scroll", onScroll);
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+  return ref;
+}
+
+function Console(): JSX.Element {
+  const entries = S.log.value;
+  const ref = useStickToBottom(entries.length);
+  useEffect(() => {
+    S.unreadConsole.value = 0;
+  });
+  return (
+    <ul class="console" ref={ref} aria-live="polite">
+      {entries.length === 0 ? <li>Ready.</li> : null}
+      {entries.map((e) => (
+        <li class={e.level}>
+          <time>{new Date(e.at).toLocaleTimeString()}</time>
+          {e.text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Issues(): JSX.Element {
+  const problems = S.built.value?.problems ?? [];
+  if (problems.length === 0) {
+    return (
+      <ul class="console">
+        <li>No issues found.</li>
+      </ul>
+    );
+  }
+  return (
+    <ul class="list" style={{ flex: 1 }}>
+      {problems.map((p) => (
+        <li class={p.center ? "clickable" : ""} title={p.messages.join("\n")} onClick={() => p.center && viewer.focusOn(p.center)}>
+          <span class="grow">
+            {p.classname} #{p.entityIndex}, brush {p.primitiveIndex}
+          </span>
+          <span class="sub">{p.codes.join(", ")}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Chat(): JSX.Element {
+  const messages = S.chat.value;
+  const ref = useStickToBottom(messages.length);
+  const [text, setText] = useState("");
+  useEffect(() => {
+    S.unreadChat.value = 0;
+  });
+  const session = S.session.value;
+  return (
+    <div class="chat">
+      <div class="chat-main">
+        <ul class="chat-log" ref={ref} aria-live="polite" style={{ flex: 1 }}>
+          {messages.length === 0 ? <li class="sys">No messages yet. Say hello!</li> : null}
+          {messages.map((m) => (
+            <li title={new Date(m.at).toLocaleTimeString()}>
+              <span class="who" style={{ color: m.clientId ? darken(colorFor(m.clientId)) : undefined }}>
+                {m.name}
+              </span>
+              {m.text}
+            </li>
+          ))}
+        </ul>
+        <form
+          class="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const t = text.trim();
+            if (t && sendChat(t)) setText("");
+          }}
+        >
+          <label class="row" style={{ flex: 1 }}>
+            Say
+            <input class="field" style={{ flex: 1 }} maxLength={500} placeholder="Message the room…" autocomplete="off" value={text} onInput={(e) => setText((e.currentTarget as HTMLInputElement).value)} />
+          </label>
+        </form>
+      </div>
+      <ul class="list" aria-label="People here">
+        {session ? (
+          <li>
+            <span class="swatch" style={{ background: session.user.color }} />
+            <span class="grow">{session.user.name} (you)</span>
+          </li>
+        ) : null}
+        {S.peers.value.map((p) => (
+          <li>
+            <span class="swatch" style={{ background: p.color }} />
+            <span class="grow">{p.name}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Name colors are pastel for the 3D views; darken them so they read on the light chat background. */
+function darken(hex: string): string {
+  const n = parseInt(hex.slice(1), 16);
+  const f = (c: number): number => Math.round(c * 0.55);
+  return `rgb(${f((n >> 16) & 255)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
+}

@@ -1,20 +1,35 @@
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { Bounds, Vec3 } from "@gullymop/mapcore";
 import type { BuiltScene } from "./meshbuild";
 import type { TextureLibrary } from "./textures";
+import { VIEW_AXES, axisVector, fit2D, pan2D, screenToWorld2D, zoomAt, type PaneKind, type View2D } from "./views";
 
 /**
- * 3D view of a built map. Quake coordinates are Z-up, so the camera up vector
- * is +Z. Mouse orbits, pans and zooms; WASD flies (Shift is faster, Q and E
- * move down and up). Also draws selection outlines and other people's ghosts.
+ * Draws a map into up to four panes of one WebGL canvas: a 3D view and the
+ * three 2D views (top, front, side), the way TrenchBroom lays them out.
+ * Sharing one canvas means textures and geometry are uploaded once.
+ *
+ * Quake coordinates are Z-up. The 3D camera never rolls. The 2D views share
+ * one center and one zoom, so panning one pans the others along the same
+ * axes, as in TrenchBroom.
+ *
+ * Objects are sorted into three.js layers so each kind of pane sees only
+ * what it should: textured faces in 3D, edges and the grid in 2D.
  */
 
-export interface PickResult {
+const L3D = 1;
+const L2D = 2;
+const LAYER_2D: Record<View2D, number> = { xy: 3, xz: 4, yz: 5 };
+
+const BG_3D = 0x262626; // TrenchBroom's default background (38, 38, 38)
+const EDGE_2D = 0xe6e6e6;
+export const SELECTION_COLOR = 0xff3b30;
+
+export interface PickHit {
   entityId: string;
   brushId?: string;
-  /** World position of the hit. */
-  point?: Vec3;
+  point: Vec3;
+  distance: number;
 }
 
 export interface GhostPeer {
@@ -22,19 +37,31 @@ export interface GhostPeer {
   name: string;
   /** CSS color, e.g. "#ff8800". */
   color: string;
-  /** Where their camera is. */
   position: Vec3;
-  /** Where their camera is looking. */
   direction: Vec3;
 }
 
+export interface PaneRect {
+  kind: PaneKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type HighlightStyle = "self" | "overlay";
+
 interface Ghost {
-  group: THREE.Group;
+  group3d: THREE.Group;
+  group2d: THREE.Group;
+  marker2d: THREE.Sprite;
+  beak2d: THREE.Mesh;
+  label2d: THREE.Sprite;
   name: string;
   color: string;
   target: THREE.Vector3;
-  targetYaw: number;
-  yaw: number;
+  targetDir: THREE.Vector3;
+  dir: THREE.Vector3;
   dispose(): void;
 }
 
@@ -42,6 +69,13 @@ const GHOST_RADIUS = 14;
 const GHOST_HEIGHT = 40;
 /** The camera sits near the top of the ghost, like eyes. */
 const GHOST_EYE_OFFSET = 32;
+
+function setLayers(object: THREE.Object3D, ...layers: number[]): void {
+  object.traverse((o) => {
+    o.layers.disableAll();
+    for (const l of layers) o.layers.enable(l);
+  });
+}
 
 function ghostBodyGeometry(): THREE.BufferGeometry {
   // Sheet-ghost silhouette: flared hem, straight sides, rounded top (radius 0..1, height 0..2).
@@ -55,7 +89,6 @@ function ghostBodyGeometry(): THREE.BufferGeometry {
     [0.0, 1.95],
   ].map(([r, y]) => new THREE.Vector2(r, y));
   const geometry = new THREE.LatheGeometry(profile, 28);
-  // Scallop the hem.
   const pos = geometry.getAttribute("position");
   for (let i = 0; i < pos.count; i++) {
     if (pos.getY(i) < 0.01) {
@@ -67,45 +100,53 @@ function ghostBodyGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-function makeLabel(name: string, color: string): THREE.Sprite {
+function labelCanvas(name: string, color: string): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = 384;
   canvas.height = 72;
   const ctx = canvas.getContext("2d")!;
-  ctx.font = "600 34px system-ui, sans-serif";
+  ctx.font = "600 34px 'IBM Plex Sans', system-ui, sans-serif";
   const textWidth = Math.min(ctx.measureText(name).width, 330);
   const w = textWidth + 52;
   const x = (canvas.width - w) / 2;
-  ctx.fillStyle = "rgba(18, 20, 26, 0.82)";
-  ctx.beginPath();
-  ctx.roundRect(x, 8, w, 56, 14);
-  ctx.fill();
+  ctx.fillStyle = "rgba(18, 24, 23, 0.85)";
+  ctx.fillRect(x, 8, w, 56);
   ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x + 24, 36, 9, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.fillRect(x + 14, 26, 20, 20);
   ctx.fillStyle = "#fff";
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   ctx.fillText(name, x + 42, 37, 330);
+  return canvas;
+}
+
+function makeSprite(canvas: HTMLCanvasElement, opacity = 0.95): THREE.Sprite {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const material = new THREE.SpriteMaterial({
-    map: texture,
-    depthTest: false,
-    transparent: true,
-    opacity: 0.92,
-    sizeAttenuation: false,
-  });
+  const material = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true, opacity, sizeAttenuation: false });
   const sprite = new THREE.Sprite(material);
-  const height = 0.055;
-  sprite.scale.set(height * (canvas.width / canvas.height), height, 1);
   sprite.renderOrder = 1000;
   return sprite;
 }
 
+function markerCanvas(color: string): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#121817";
+  ctx.beginPath();
+  ctx.arc(32, 32, 30, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(32, 32, 24, 0, Math.PI * 2);
+  ctx.fill();
+  return canvas;
+}
+
 function makeGhost(peer: GhostPeer): Ghost {
-  const group = new THREE.Group();
+  // 3D: a little sheet ghost where their camera is, with a name label.
+  const group3d = new THREE.Group();
   const bodyGeometry = ghostBodyGeometry();
   const bodyMaterial = new THREE.MeshLambertMaterial({
     color: new THREE.Color(peer.color),
@@ -117,197 +158,372 @@ function makeGhost(peer: GhostPeer): Ghost {
   const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
   body.rotation.x = Math.PI / 2; // lathe axis Y -> world Z
   body.scale.set(GHOST_RADIUS, GHOST_HEIGHT / 2, GHOST_RADIUS);
-  group.add(body);
-
+  group3d.add(body);
   const eyeGeometry = new THREE.SphereGeometry(2.4, 12, 8);
   const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x14161c });
   for (const side of [-1, 1]) {
     const eye = new THREE.Mesh(eyeGeometry, eyeMaterial);
     eye.position.set(GHOST_RADIUS * 0.86, side * GHOST_RADIUS * 0.36, GHOST_HEIGHT * 0.66);
-    group.add(eye);
+    group3d.add(eye);
   }
+  const label3d = makeSprite(labelCanvas(peer.name, peer.color), 0.92);
+  label3d.scale.set(0.055 * (384 / 72), 0.055, 1);
+  label3d.position.set(0, 0, GHOST_HEIGHT + 12);
+  group3d.add(label3d);
+  setLayers(group3d, L3D);
 
-  const label = makeLabel(peer.name, peer.color);
-  label.position.set(0, 0, GHOST_HEIGHT + 12);
-  group.add(label);
+  // 2D: a dot with a beak pointing where they look, and their name above.
+  const group2d = new THREE.Group();
+  const marker2d = makeSprite(markerCanvas(peer.color), 1);
+  group2d.add(marker2d);
+  const beakGeometry = new THREE.ConeGeometry(0.45, 1, 3);
+  const beakMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(peer.color), depthTest: false });
+  const beak2d = new THREE.Mesh(beakGeometry, beakMaterial);
+  beak2d.renderOrder = 1000;
+  group2d.add(beak2d);
+  const label2d = makeSprite(labelCanvas(peer.name, peer.color), 0.92);
+  label2d.center.set(0.5, -0.45);
+  group2d.add(label2d);
+  setLayers(group2d, L2D);
 
-  const target = new THREE.Vector3(peer.position[0], peer.position[1], peer.position[2] - GHOST_EYE_OFFSET);
-  group.position.copy(target);
-  const yaw = Math.atan2(peer.direction[1], peer.direction[0]);
-  group.rotation.z = yaw;
+  const target = new THREE.Vector3(...peer.position);
+  const dir = new THREE.Vector3(...peer.direction).normalize();
+  group3d.position.set(target.x, target.y, target.z - GHOST_EYE_OFFSET);
+  group2d.position.copy(target);
 
   return {
-    group,
+    group3d,
+    group2d,
+    marker2d,
+    beak2d,
+    label2d,
     name: peer.name,
     color: peer.color,
     target,
-    targetYaw: yaw,
-    yaw,
+    targetDir: dir.clone(),
+    dir,
     dispose() {
       bodyGeometry.dispose();
       bodyMaterial.dispose();
       eyeGeometry.dispose();
       eyeMaterial.dispose();
-      label.material.map?.dispose();
-      label.material.dispose();
+      beakGeometry.dispose();
+      beakMaterial.dispose();
+      for (const s of [label3d, marker2d, label2d]) {
+        s.material.map?.dispose();
+        s.material.dispose();
+      }
     },
   };
 }
 
+const GRID_VERTEX = /* glsl */ `
+varying vec3 vWorld;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vWorld = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+
+const GRID_FRAGMENT = /* glsl */ `
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform float uGrid;
+uniform float uPixel;
+uniform float uShow;
+uniform vec3 uBg;
+uniform vec3 uMinor;
+uniform vec3 uMajor;
+uniform vec3 uRightAxis;
+uniform vec3 uUpAxis;
+varying vec3 vWorld;
+
+float lineAt(float coord, float spacing) {
+  float d = abs(coord - spacing * floor(coord / spacing + 0.5));
+  return 1.0 - smoothstep(0.0, 1.0, d / uPixel);
+}
+
+void main() {
+  float a = dot(vWorld, uRight);
+  float b = dot(vWorld, uUp);
+  vec3 col = uBg;
+  if (uShow > 0.5) {
+    float g = uGrid;
+    for (int i = 0; i < 12; i++) {
+      if (g / uPixel >= 5.0) break;
+      g *= 2.0;
+    }
+    float major = max(64.0, g * 4.0);
+    float minorLine = max(lineAt(a, g), lineAt(b, g));
+    float majorLine = max(lineAt(a, major), lineAt(b, major));
+    col = mix(col, uMinor, minorLine);
+    col = mix(col, uMajor, majorLine);
+  }
+  col = mix(col, uUpAxis, lineAt(a, 1.0e9) * 0.9);
+  col = mix(col, uRightAxis, lineAt(b, 1.0e9) * 0.9);
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const srgb = (hex: number): THREE.Vector3 =>
+  new THREE.Vector3(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
+
+/** Axis colors as in TrenchBroom: X red, Y green, Z blue. */
+const AXIS_COLORS = [0xff3d00, 0x4a9400, 0x109cff];
+
 export class MapViewer {
+  /** The element holding the canvas; the editor places it behind the pane frames. */
+  readonly el: HTMLDivElement;
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(70, 1, 1, 100000);
-  readonly controls: OrbitControls;
+  readonly camera3d = new THREE.PerspectiveCamera(90, 1, 1, 100000);
+  private cams2d: Record<View2D, THREE.OrthographicCamera>;
+  private grids: Record<View2D, THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>>;
 
-  /** Called (throttled) when the camera moves, so presence can be shared. */
+  /** Shared by the 2D views. */
+  center2d: Vec3 = [0, 0, 0];
+  /** Pixels per world unit in the 2D views. */
+  zoom2d = 0.5;
+  /** 3D camera orientation (radians). */
+  yaw = Math.atan2(0.8, -0.6);
+  pitch = -0.45;
+  /** Units per second for W A S D flying. */
+  flySpeed = 640;
+
+  /** Called (throttled) when the 3D camera moves, so presence can be shared. */
   onCameraChange: ((position: Vec3, direction: Vec3) => void) | undefined;
+  /** Which pane the keyboard talks to (TrenchBroom: focus follows the mouse). */
+  focused: PaneKind = "3d";
 
+  private paneEls: Array<{ kind: PaneKind; el: HTMLElement }> = [];
+  private rects: PaneRect[] = [];
   private content = new THREE.Group();
   private overlay = new THREE.Group();
-  private highlights = new Map<string, THREE.LineSegments>();
+  private highlights = new Map<string, THREE.Group>();
   private ghosts = new Map<string, Ghost>();
   private layerGroups = new Map<string, THREE.Group>();
   private materials: THREE.MeshLambertMaterial[] = [];
   private disposables: Array<{ dispose(): void }> = [];
+  private preview: THREE.Group | null = null;
   private wireframe = false;
-  private cutHeight: number | null = null;
+  private gridSize = 8;
+  private gridShown = true;
   private sceneSize = 1000;
   private keys = new Set<string>();
   private last = performance.now();
   private raycaster = new THREE.Raycaster();
   private lastSent = { time: 0, pos: new THREE.Vector3(1e9, 0, 0), dir: new THREE.Vector3() };
 
-  constructor(private container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  constructor() {
+    this.el = document.createElement("div");
+    this.el.className = "viewer-canvas";
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    container.appendChild(this.renderer.domElement);
+    this.renderer.autoClear = false;
+    this.el.appendChild(this.renderer.domElement);
 
-    this.scene.background = new THREE.Color(0x15171c);
-    this.camera.up.set(0, 0, 1);
-    this.camera.position.set(400, -400, 300);
-    this.scene.add(this.camera);
-    this.scene.add(this.content);
-    this.scene.add(this.overlay);
+    this.scene.add(this.content, this.overlay, this.camera3d);
+    this.camera3d.up.set(0, 0, 1);
+    this.camera3d.position.set(400, -400, 300);
+    this.camera3d.layers.set(L3D);
+    this.applyLook();
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x70707c, 1.7));
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x70707c, 1.7);
+    hemi.layers.enableAll();
+    this.scene.add(hemi);
     const headlight = new THREE.DirectionalLight(0xffffff, 1.6);
+    headlight.layers.enableAll();
     headlight.position.set(0.3, 0.2, 1);
-    this.camera.add(headlight);
-    this.camera.add(headlight.target);
+    this.camera3d.add(headlight);
+    this.camera3d.add(headlight.target);
     headlight.target.position.set(0, 0, -1);
 
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.12;
-    this.controls.screenSpacePanning = true;
-    // Left drag orbits, middle drag pans, right drag looks around (see mouselook).
-    this.controls.mouseButtons = {
-      LEFT: THREE.MOUSE.ROTATE,
-      MIDDLE: THREE.MOUSE.PAN,
-      RIGHT: -1 as unknown as THREE.MOUSE,
+    const cam = (kind: View2D): THREE.OrthographicCamera => {
+      const c = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400000);
+      c.layers.set(L2D);
+      c.layers.enable(LAYER_2D[kind]);
+      const a = VIEW_AXES[kind];
+      c.up.set(...axisVector(a.up));
+      return c;
     };
-    this.setupMouselook();
+    this.cams2d = { xy: cam("xy"), xz: cam("xz"), yz: cam("yz") };
 
-    new ResizeObserver(() => this.resize()).observe(container);
-    this.resize();
+    const grid = (kind: View2D): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> => {
+      const a = VIEW_AXES[kind];
+      const material = new THREE.ShaderMaterial({
+        vertexShader: GRID_VERTEX,
+        fragmentShader: GRID_FRAGMENT,
+        depthTest: false,
+        depthWrite: false,
+        uniforms: {
+          uRight: { value: new THREE.Vector3(...axisVector(a.right)) },
+          uUp: { value: new THREE.Vector3(...axisVector(a.up)) },
+          uGrid: { value: 8 },
+          uPixel: { value: 1 },
+          uShow: { value: 1 },
+          uBg: { value: srgb(0x232a29) },
+          uMinor: { value: srgb(0x34403e) },
+          uMajor: { value: srgb(0x4d5d5a) },
+          uRightAxis: { value: srgb(AXIS_COLORS[a.right]!) },
+          uUpAxis: { value: srgb(AXIS_COLORS[a.up]!) },
+        },
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+      // Turn the plane (XY by default) to face out of this view.
+      const normal = new THREE.Vector3(...axisVector(a.normal, a.normalSign));
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      mesh.renderOrder = -1000;
+      mesh.frustumCulled = false;
+      setLayers(mesh, LAYER_2D[kind]);
+      this.scene.add(mesh);
+      return mesh;
+    };
+    this.grids = { xy: grid("xy"), xz: grid("xz"), yz: grid("yz") };
+
+    new ResizeObserver(() => this.resize()).observe(this.el);
 
     window.addEventListener("keydown", (e) => {
       if (this.typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-      this.keys.add(e.key.toLowerCase());
+      this.keys.add(e.code);
     });
-    window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener("keyup", (e) => this.keys.delete(e.code));
     window.addEventListener("blur", () => this.keys.clear());
 
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
-  /** Holding the right mouse button turns the camera in place, like a first-person view. */
-  private setupMouselook(): void {
-    const el = this.renderer.domElement;
-    let look: { x: number; y: number } | null = null;
-    el.addEventListener("contextmenu", (e) => e.preventDefault());
-    el.addEventListener("pointerdown", (e) => {
-      if (e.button !== 2) return;
-      look = { x: e.clientX, y: e.clientY };
-      el.setPointerCapture(e.pointerId);
-    });
-    el.addEventListener("pointermove", (e) => {
-      if (!look) return;
-      const dx = e.clientX - look.x;
-      const dy = e.clientY - look.y;
-      look = { x: e.clientX, y: e.clientY };
-      const forward = new THREE.Vector3();
-      this.camera.getWorldDirection(forward);
-      const distance = Math.max(100, this.camera.position.distanceTo(this.controls.target));
-      let yaw = Math.atan2(forward.y, forward.x) - dx * 0.0035;
-      const pitch = Math.max(-1.5, Math.min(1.5, Math.asin(Math.max(-1, Math.min(1, forward.z))) - dy * 0.0035));
-      yaw = ((yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
-      const dir = new THREE.Vector3(Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch));
-      this.controls.target.copy(this.camera.position).addScaledVector(dir, distance);
-      this.camera.lookAt(this.controls.target);
-    });
-    const end = (e: PointerEvent): void => {
-      if (e.button !== 2) return;
-      look = null;
-      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-    };
-    el.addEventListener("pointerup", end);
-    el.addEventListener("pointercancel", end);
+  // ---- panes ------------------------------------------------------------------
+
+  /** The pane frames laid out by the editor; the canvas draws into their rectangles. */
+  setPanes(panes: Array<{ kind: PaneKind; el: HTMLElement }>): void {
+    this.paneEls = panes;
+    if (!panes.some((p) => p.kind === this.focused) && panes[0]) this.focused = panes[0].kind;
   }
 
-  /** Where a screen position meets a plane through `point` with the given normal. */
-  pointOnPlane(clientX: number, clientY: number, normal: Vec3, point: Vec3): Vec3 | null {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -(((clientY - rect.top) / rect.height) * 2 - 1));
-    this.raycaster.setFromCamera(ndc, this.camera);
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(...normal), new THREE.Vector3(...point));
-    const out = new THREE.Vector3();
-    return this.raycaster.ray.intersectPlane(plane, out) ? [out.x, out.y, out.z] : null;
+  private updateRects(): void {
+    const base = this.el.getBoundingClientRect();
+    this.rects = this.paneEls.map(({ kind, el }) => {
+      const r = el.getBoundingClientRect();
+      return { kind, x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height };
+    });
   }
 
-  /** Direction from the camera, for building vertical drag planes. */
-  cameraDirection(): Vec3 {
-    const d = new THREE.Vector3();
-    this.camera.getWorldDirection(d);
-    return [d.x, d.y, d.z];
+  /** The pane under a screen position, with its rectangle in client coordinates. */
+  paneAt(clientX: number, clientY: number): PaneRect | null {
+    for (const { kind, el } of this.paneEls) {
+      const r = el.getBoundingClientRect();
+      if (clientX >= r.left && clientX < r.right && clientY >= r.top && clientY < r.bottom) {
+        return { kind, x: r.left, y: r.top, w: r.width, h: r.height };
+      }
+    }
+    return null;
+  }
+
+  paneRect(kind: PaneKind): PaneRect | null {
+    const p = this.paneEls.find((x) => x.kind === kind);
+    if (!p) return null;
+    const r = p.el.getBoundingClientRect();
+    return { kind, x: r.left, y: r.top, w: r.width, h: r.height };
+  }
+
+  hasPane(kind: PaneKind): boolean {
+    return this.paneEls.some((p) => p.kind === kind);
   }
 
   private typing(e: KeyboardEvent): boolean {
     const t = e.target as HTMLElement | null;
-    return !!t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA");
+    return !!t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable);
   }
 
   private resize(): void {
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
+    const w = Math.max(1, this.el.clientWidth);
+    const h = Math.max(1, this.el.clientHeight);
     this.renderer.setSize(w, h);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
   }
+
+  // ---- frame ------------------------------------------------------------------
 
   private frame(): void {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     this.fly(dt);
-    this.controls.update();
     this.animateGhosts(dt);
     this.reportCamera(now);
-    this.renderer.render(this.scene, this.camera);
+    this.render();
+  }
+
+  private render(): void {
+    this.updateRects();
+    const r = this.renderer;
+    const fullH = this.el.clientHeight;
+    r.setScissorTest(false);
+    r.setClearColor(0x000000, 0);
+    r.clear();
+    r.setScissorTest(true);
+    for (const rect of this.rects) {
+      if (rect.w < 2 || rect.h < 2) continue;
+      const y = fullH - rect.y - rect.h;
+      r.setViewport(rect.x, y, rect.w, rect.h);
+      r.setScissor(rect.x, y, rect.w, rect.h);
+      if (rect.kind === "3d") {
+        r.setClearColor(BG_3D, 1);
+        r.clear();
+        this.camera3d.aspect = rect.w / rect.h;
+        this.camera3d.updateProjectionMatrix();
+        r.render(this.scene, this.camera3d);
+      } else {
+        r.clear();
+        const cam = this.place2D(rect.kind, rect.w, rect.h);
+        r.render(this.scene, cam);
+      }
+    }
+    r.setScissorTest(false);
+  }
+
+  private place2D(kind: View2D, w: number, h: number): THREE.OrthographicCamera {
+    const cam = this.cams2d[kind];
+    const a = VIEW_AXES[kind];
+    const halfW = w / 2 / this.zoom2d;
+    const halfH = h / 2 / this.zoom2d;
+    cam.left = -halfW;
+    cam.right = halfW;
+    cam.top = halfH;
+    cam.bottom = -halfH;
+    const c = new THREE.Vector3(...this.center2d);
+    const normal = new THREE.Vector3(...axisVector(a.normal, a.normalSign));
+    cam.position.copy(c).addScaledVector(normal, 200000);
+    cam.lookAt(c);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+
+    const grid = this.grids[kind];
+    grid.position.copy(c);
+    const extent = Math.max(halfW, halfH) * 4;
+    grid.scale.set(extent, extent, 1);
+    const u = grid.material.uniforms;
+    u["uGrid"]!.value = this.gridSize;
+    u["uPixel"]!.value = 1 / this.zoom2d;
+    u["uShow"]!.value = this.gridShown ? 1 : 0;
+
+    // Ghost markers keep a fixed on-screen size.
+    const s = 1 / this.zoom2d;
+    for (const g of this.ghosts.values()) {
+      g.marker2d.scale.set(16 * s, 16 * s, 1);
+      g.label2d.scale.set(100 * s * (384 / 72) * 0.24, 100 * s * 0.24, 1);
+      g.beak2d.scale.set(12 * s, 14 * s, 12 * s);
+      g.beak2d.position.copy(g.dir).multiplyScalar(14 * s);
+    }
+    return cam;
   }
 
   private reportCamera(now: number): void {
     if (!this.onCameraChange || now - this.lastSent.time < 66) return;
-    const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
-    const moved = this.camera.position.distanceTo(this.lastSent.pos) > 0.5 || dir.distanceTo(this.lastSent.dir) > 0.002;
+    const dir = this.lookDirection();
+    const moved = this.camera3d.position.distanceTo(this.lastSent.pos) > 0.5 || dir.distanceTo(this.lastSent.dir) > 0.002;
     if (!moved) return;
-    this.lastSent = { time: now, pos: this.camera.position.clone(), dir };
-    this.onCameraChange(
-      [this.camera.position.x, this.camera.position.y, this.camera.position.z],
-      [dir.x, dir.y, dir.z],
-    );
+    this.lastSent = { time: now, pos: this.camera3d.position.clone(), dir };
+    const p = this.camera3d.position;
+    this.onCameraChange([p.x, p.y, p.z], [dir.x, dir.y, dir.z]);
   }
 
   /** Forces the next camera report (e.g. right after joining a room). */
@@ -315,32 +531,120 @@ export class MapViewer {
     this.lastSent.pos.set(1e9, 0, 0);
   }
 
-  private fly(dt: number): void {
-    if (this.keys.size === 0) return;
-    const speed = Math.max(250, this.sceneSize * 0.4) * (this.keys.has("shift") ? 3 : 1) * dt;
-    const forward = new THREE.Vector3();
-    this.camera.getWorldDirection(forward);
-    const right = new THREE.Vector3().crossVectors(forward, this.camera.up).normalize();
-    const move = new THREE.Vector3();
-    if (this.keys.has("w")) move.add(forward);
-    if (this.keys.has("s")) move.sub(forward);
-    if (this.keys.has("d")) move.add(right);
-    if (this.keys.has("a")) move.sub(right);
-    if (this.keys.has("e")) move.z += 1;
-    if (this.keys.has("q")) move.z -= 1;
-    if (move.lengthSq() === 0) return;
-    move.normalize().multiplyScalar(speed);
-    this.camera.position.add(move);
-    this.controls.target.add(move);
+  // ---- 3D camera ----------------------------------------------------------------
+
+  lookDirection(): THREE.Vector3 {
+    return new THREE.Vector3(
+      Math.cos(this.pitch) * Math.cos(this.yaw),
+      Math.cos(this.pitch) * Math.sin(this.yaw),
+      Math.sin(this.pitch),
+    );
   }
 
+  private applyLook(): void {
+    this.camera3d.lookAt(this.camera3d.position.clone().add(this.lookDirection()));
+    this.camera3d.updateMatrixWorld();
+  }
+
+  /** Right mouse drag: turn the camera in place. */
+  look(dx: number, dy: number): void {
+    this.yaw -= dx * 0.004;
+    this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy * 0.004));
+    this.applyLook();
+  }
+
+  /** Alt + right drag: circle around `pivot`, keeping it in view. */
+  orbit(pivot: Vec3, dx: number, dy: number): void {
+    const p = new THREE.Vector3(...pivot);
+    const offset = this.camera3d.position.clone().sub(p);
+    const radius = offset.length();
+    if (radius < 1e-3) return;
+    const yaw = Math.atan2(offset.y, offset.x) - dx * 0.006;
+    let pitch = Math.asin(Math.max(-1, Math.min(1, offset.z / radius))) + dy * 0.006;
+    pitch = Math.max(-1.5, Math.min(1.5, pitch));
+    offset.set(Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch)).multiplyScalar(radius);
+    this.camera3d.position.copy(p).add(offset);
+    const d = p.clone().sub(this.camera3d.position).normalize();
+    this.yaw = Math.atan2(d.y, d.x);
+    this.pitch = Math.asin(Math.max(-1, Math.min(1, d.z)));
+    this.applyLook();
+  }
+
+  /** Middle drag: slide sideways and up/down. `distance` keeps the grabbed point under the cursor. */
+  pan3D(dx: number, dy: number, distance: number, paneHeight: number): void {
+    const perPixel = (2 * distance * Math.tan((this.camera3d.fov * Math.PI) / 360)) / Math.max(1, paneHeight);
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera3d.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(this.camera3d.matrixWorld, 1);
+    this.camera3d.position.addScaledVector(right, -dx * perPixel).addScaledVector(up, dy * perPixel);
+    this.camera3d.updateMatrixWorld();
+  }
+
+  /** Wheel: move along the view direction (or towards `toward`, a direction). */
+  dolly(amount: number, toward?: THREE.Vector3): void {
+    const d = toward ?? this.lookDirection();
+    this.camera3d.position.addScaledVector(d, amount);
+    this.camera3d.updateMatrixWorld();
+  }
+
+  /** Ray direction through a screen position in the 3D pane. */
+  rayDirection(clientX: number, clientY: number): THREE.Vector3 {
+    this.setRay("3d", clientX, clientY);
+    return this.raycaster.ray.direction.clone();
+  }
+
+  private fly(dt: number): void {
+    if (this.keys.size === 0 || this.focused !== "3d") return;
+    const forward = this.lookDirection();
+    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 0, 1)).normalize();
+    const move = new THREE.Vector3();
+    if (this.keys.has("KeyW")) move.add(forward);
+    if (this.keys.has("KeyS")) move.sub(forward);
+    if (this.keys.has("KeyD")) move.add(right);
+    if (this.keys.has("KeyA")) move.sub(right);
+    if (this.keys.has("KeyQ")) move.z += 1;
+    if (this.keys.has("KeyX")) move.z -= 1;
+    if (move.lengthSq() === 0) return;
+    const boost = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") ? 2.5 : 1;
+    move.normalize().multiplyScalar(this.flySpeed * boost * dt);
+    this.camera3d.position.add(move);
+    this.camera3d.updateMatrixWorld();
+  }
+
+  /** Right drag + wheel adjusts the fly speed, as in TrenchBroom. */
+  changeFlySpeed(steps: number): void {
+    this.flySpeed = Math.min(8000, Math.max(32, this.flySpeed * Math.pow(1.25, steps)));
+  }
+
+  /** The horizontal direction the 3D camera faces, as a unit vector in the XY plane. */
+  horizontalForward(): [number, number] {
+    return [Math.cos(this.yaw), Math.sin(this.yaw)];
+  }
+
+  // ---- 2D cameras ---------------------------------------------------------------
+
+  pan2D(kind: View2D, dx: number, dy: number): void {
+    this.center2d = pan2D(kind, this.center2d, this.zoom2d, dx, dy);
+  }
+
+  zoom2DAt(kind: View2D, clientX: number, clientY: number, factor: number): void {
+    const r = this.paneRect(kind);
+    if (!r) return;
+    const z = zoomAt(kind, this.center2d, this.zoom2d, clientX - r.x, clientY - r.y, r.w, r.h, factor);
+    this.center2d = z.center;
+    this.zoom2d = z.zoom;
+  }
+
+  /** World point under the cursor in a 2D view; depth is the views' shared center. */
+  worldAt2D(kind: View2D, clientX: number, clientY: number): Vec3 | null {
+    const r = this.paneRect(kind);
+    if (!r) return null;
+    return screenToWorld2D(kind, this.center2d, this.zoom2d, clientX - r.x, clientY - r.y, r.w, r.h);
+  }
+
+  // ---- content -----------------------------------------------------------------
+
   /** Replaces what is shown. `hiddenLayers` start invisible. */
-  setContent(
-    built: BuiltScene,
-    textures: TextureLibrary,
-    hiddenLayers: Set<string>,
-    options: { keepCamera?: boolean } = {},
-  ): void {
+  setContent(built: BuiltScene, textures: TextureLibrary, hiddenLayers: Set<string>, options: { keepCamera?: boolean } = {}): void {
     this.clearContent();
     const materialFor = new Map<string, THREE.MeshLambertMaterial>();
     const material = (name: string): THREE.MeshLambertMaterial => {
@@ -350,6 +654,9 @@ export class MapViewer {
           map: textures.get(name).texture,
           alphaTest: 0.5,
           wireframe: this.wireframe,
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
         });
         materialFor.set(name, m);
         this.materials.push(m);
@@ -378,17 +685,32 @@ export class MapViewer {
         this.disposables.push(geometry);
         const mesh = new THREE.Mesh(geometry, material(batch.texture));
         mesh.userData["owners"] = batch.owners;
+        mesh.layers.set(L3D);
         group.add(mesh);
       }
     }
 
+    // Brush edges: bright in 2D, faint in 3D.
+    const edge2d = new THREE.LineBasicMaterial({ color: EDGE_2D });
+    const edge3d = new THREE.LineBasicMaterial({ color: 0xe6e6e6, transparent: true, opacity: 0.22 });
+    this.disposables.push(edge2d, edge3d);
+    for (const [layerId, segments] of built.edges) {
+      if (segments.length === 0) continue;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(segments, 3));
+      this.disposables.push(geometry);
+      const lines2d = new THREE.LineSegments(geometry, edge2d);
+      lines2d.layers.set(L2D);
+      lines2d.raycast = () => undefined;
+      const lines3d = new THREE.LineSegments(geometry, edge3d);
+      lines3d.layers.set(L3D);
+      lines3d.raycast = () => undefined;
+      groupFor(layerId).add(lines2d, lines3d);
+    }
+
     const edgeMaterials = new Map<string, THREE.LineBasicMaterial>();
     for (const p of built.points) {
-      const size = new THREE.Vector3(
-        p.size.max[0] - p.size.min[0],
-        p.size.max[1] - p.size.min[1],
-        p.size.max[2] - p.size.min[2],
-      );
+      const size = new THREE.Vector3(p.size.max[0] - p.size.min[0], p.size.max[1] - p.size.min[1], p.size.max[2] - p.size.min[2]);
       const box = new THREE.BoxGeometry(size.x, size.y, size.z);
       const fill = new THREE.MeshBasicMaterial({
         color: new THREE.Color(p.color[0], p.color[1], p.color[2]),
@@ -396,6 +718,7 @@ export class MapViewer {
         opacity: 0.55,
       });
       const mesh = new THREE.Mesh(box, fill);
+      mesh.layers.set(L3D);
       mesh.position.set(
         p.origin[0] + (p.size.min[0] + p.size.max[0]) / 2,
         p.origin[1] + (p.size.min[1] + p.size.max[1]) / 2,
@@ -404,11 +727,13 @@ export class MapViewer {
       const edgeKey = p.color.join(",");
       let edgeMat = edgeMaterials.get(edgeKey);
       if (!edgeMat) {
-        edgeMat = new THREE.LineBasicMaterial({ color: new THREE.Color(...p.color).lerp(new THREE.Color(1, 1, 1), 0.6) });
+        edgeMat = new THREE.LineBasicMaterial({ color: new THREE.Color(...p.color).lerp(new THREE.Color(1, 1, 1), 0.5) });
         edgeMaterials.set(edgeKey, edgeMat);
         this.disposables.push(edgeMat);
       }
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box), edgeMat);
+      edges.layers.enable(L3D);
+      edges.layers.enable(L2D);
       edges.raycast = () => undefined;
       mesh.add(edges);
       this.disposables.push(box, fill, edges.geometry);
@@ -426,16 +751,17 @@ export class MapViewer {
       marker.position.set(...problem.center);
       marker.renderOrder = 999;
       marker.raycast = () => undefined;
+      marker.layers.enable(L3D);
+      marker.layers.enable(L2D);
       groupFor(problem.layerId).add(marker);
     }
 
     this.sceneSize = built.bounds ? this.extent(built.bounds) : 1000;
-    this.camera.far = Math.max(20000, this.sceneSize * 20);
-    this.camera.updateProjectionMatrix();
+    this.camera3d.far = Math.max(20000, this.sceneSize * 20);
+    this.camera3d.updateProjectionMatrix();
     if (!options.keepCamera) this.frameBounds(built.bounds);
   }
 
-  /** Removes everything from the view. */
   clear(): void {
     this.clearContent();
     this.sceneSize = 1000;
@@ -454,124 +780,202 @@ export class MapViewer {
     if (g) g.visible = visible;
   }
 
-  /** Hides everything above height `z` (to look inside rooms). Null shows all. */
-  setCutHeight(z: number | null): void {
-    this.cutHeight = z;
-    this.renderer.clippingPlanes = z === null ? [] : [new THREE.Plane(new THREE.Vector3(0, 0, -1), z)];
-  }
-
   setWireframe(on: boolean): void {
     this.wireframe = on;
     for (const m of this.materials) m.wireframe = on;
   }
 
-  // ---- picking and highlights ----------------------------------------------
+  setGrid(size: number, shown: boolean): void {
+    this.gridSize = size;
+    this.gridShown = shown;
+  }
 
-  /** What is under a screen position, if anything. */
-  pick(clientX: number, clientY: number): PickResult | null {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -(((clientY - rect.top) / rect.height) * 2 - 1));
-    this.raycaster.setFromCamera(ndc, this.camera);
+  // ---- picking -------------------------------------------------------------------
+
+  private setRay(kind: PaneKind, clientX: number, clientY: number): boolean {
+    const r = this.paneRect(kind);
+    if (!r) return false;
+    const ndc = new THREE.Vector2(((clientX - r.x) / r.w) * 2 - 1, -(((clientY - r.y) / r.h) * 2 - 1));
+    if (kind === "3d") {
+      this.camera3d.aspect = r.w / r.h;
+      this.camera3d.updateProjectionMatrix();
+      this.raycaster.setFromCamera(ndc, this.camera3d);
+    } else {
+      this.raycaster.setFromCamera(ndc, this.place2D(kind, r.w, r.h));
+    }
+    return true;
+  }
+
+  /** Everything under a screen position, nearest first, one entry per brush or point entity. */
+  pickAll(kind: PaneKind, clientX: number, clientY: number): PickHit[] {
+    if (!this.setRay(kind, clientX, clientY)) return [];
+    this.raycaster.layers.set(L3D);
     const hits = this.raycaster.intersectObjects(this.content.children, true);
+    const out: PickHit[] = [];
+    const seen = new Set<string>();
     for (const hit of hits) {
       let visible = true;
       for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) if (!o.visible) visible = false;
       if (!visible) continue;
-      if (this.cutHeight !== null && hit.point.z > this.cutHeight) continue;
-
+      const point: Vec3 = [hit.point.x, hit.point.y, hit.point.z];
       const owners = hit.object.userData["owners"] as Array<{ entityId: string; brushId: string }> | undefined;
       if (owners && hit.faceIndex != null) {
         const owner = owners[hit.faceIndex];
-        const point: Vec3 = [hit.point.x, hit.point.y, hit.point.z];
-        if (owner) return { entityId: owner.entityId, brushId: owner.brushId, point };
+        if (owner && !seen.has(owner.brushId)) {
+          seen.add(owner.brushId);
+          out.push({ entityId: owner.entityId, brushId: owner.brushId, point, distance: hit.distance });
+        }
+        continue;
       }
       const entityId = hit.object.userData["entityId"] as string | undefined;
-      if (entityId) return { entityId, point: [hit.point.x, hit.point.y, hit.point.z] };
-    }
-    return null;
-  }
-
-  /** Draws (or removes, if `segments` is empty) an outline under a key. */
-  setHighlight(key: string, segments: Float32Array | null, color: number | string): void {
-    let line = this.highlights.get(key);
-    if (!segments || segments.length === 0) {
-      if (line) {
-        this.overlay.remove(line);
-        line.geometry.dispose();
-        (line.material as THREE.Material).dispose();
-        this.highlights.delete(key);
+      if (entityId && !seen.has(entityId)) {
+        seen.add(entityId);
+        out.push({ entityId, point, distance: hit.distance });
       }
-      return;
     }
-    if (!line) {
-      line = new THREE.LineSegments(
-        new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),
-      );
-      line.renderOrder = 998;
-      line.frustumCulled = false;
-      line.raycast = () => undefined;
-      this.overlay.add(line);
-      this.highlights.set(key, line);
-    }
-    line.geometry.dispose();
-    line.geometry = new THREE.BufferGeometry();
-    line.geometry.setAttribute("position", new THREE.BufferAttribute(segments, 3));
-    (line.material as THREE.LineBasicMaterial).color.set(color);
+    return out;
   }
 
-  // ---- other people ----------------------------------------------------------
+  /** Where a screen ray meets a plane through `point` with the given normal. */
+  pointOnPlane(kind: PaneKind, clientX: number, clientY: number, normal: Vec3, point: Vec3): Vec3 | null {
+    if (!this.setRay(kind, clientX, clientY)) return null;
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(...normal), new THREE.Vector3(...point));
+    const out = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(plane, out) ? [out.x, out.y, out.z] : null;
+  }
 
-  /** Shows ghosts for the given people (and removes the rest). */
+  // ---- overlays ----------------------------------------------------------------------
+
+  /**
+   * Draws (or removes, if `segments` is empty) an outline under a key. "self"
+   * is TrenchBroom's selection look: solid where visible, faint where hidden.
+   */
+  setHighlight(key: string, segments: Float32Array | null, color: number | string, style: HighlightStyle = "overlay"): void {
+    const old = this.highlights.get(key);
+    if (old) {
+      this.overlay.remove(old);
+      old.traverse((o) => {
+        if (o instanceof THREE.LineSegments) (o.material as THREE.Material).dispose();
+      });
+      (old.children[0] as THREE.LineSegments | undefined)?.geometry.dispose();
+      this.highlights.delete(key);
+    }
+    if (!segments || segments.length === 0) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(segments, 3));
+    const group = new THREE.Group();
+    const line = (layers: number[], depthTest: boolean, opacity: number, order: number): void => {
+      const l = new THREE.LineSegments(
+        geometry,
+        new THREE.LineBasicMaterial({ color, depthTest, transparent: opacity < 1, opacity }),
+      );
+      l.renderOrder = order;
+      l.frustumCulled = false;
+      l.raycast = () => undefined;
+      l.layers.disableAll();
+      for (const x of layers) l.layers.enable(x);
+      group.add(l);
+    };
+    if (style === "self") {
+      line([L3D], true, 1, 997);
+      line([L3D], false, 0.4, 996);
+      line([L2D], false, 1, 998);
+    } else {
+      line([L3D, L2D], false, 0.95, 995);
+    }
+    this.overlay.add(group);
+    this.highlights.set(key, group);
+  }
+
+  /** Shows the box of a brush being drawn, or nothing. */
+  setPreviewBox(bounds: Bounds | null): void {
+    if (this.preview) {
+      this.overlay.remove(this.preview);
+      this.preview.traverse((o) => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
+          o.geometry.dispose();
+          (o.material as THREE.Material).dispose();
+        }
+      });
+      this.preview = null;
+    }
+    if (!bounds) return;
+    const size = new THREE.Vector3(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]);
+    const box = new THREE.BoxGeometry(size.x, size.y, size.z);
+    const group = new THREE.Group();
+    group.position.set(
+      (bounds.min[0] + bounds.max[0]) / 2,
+      (bounds.min[1] + bounds.max[1]) / 2,
+      (bounds.min[2] + bounds.max[2]) / 2,
+    );
+    const fill = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: SELECTION_COLOR, transparent: true, opacity: 0.18, depthWrite: false }));
+    fill.layers.set(L3D);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: SELECTION_COLOR, depthTest: false }));
+    edges.layers.enable(L3D);
+    edges.layers.enable(L2D);
+    edges.renderOrder = 999;
+    group.add(fill, edges);
+    this.preview = group;
+    this.overlay.add(group);
+  }
+
+  // ---- other people ------------------------------------------------------------------
+
   setGhosts(peers: GhostPeer[]): void {
     const keep = new Set(peers.map((p) => p.id));
     for (const [id, ghost] of this.ghosts) {
       if (keep.has(id)) continue;
-      this.overlay.remove(ghost.group);
+      this.overlay.remove(ghost.group3d, ghost.group2d);
       ghost.dispose();
       this.ghosts.delete(id);
     }
     for (const peer of peers) {
       let ghost = this.ghosts.get(peer.id);
       if (ghost && (ghost.name !== peer.name || ghost.color !== peer.color)) {
-        this.overlay.remove(ghost.group);
+        this.overlay.remove(ghost.group3d, ghost.group2d);
         ghost.dispose();
         ghost = undefined;
       }
       if (!ghost) {
         ghost = makeGhost(peer);
         this.ghosts.set(peer.id, ghost);
-        this.overlay.add(ghost.group);
+        this.overlay.add(ghost.group3d, ghost.group2d);
       }
-      ghost.target.set(peer.position[0], peer.position[1], peer.position[2] - GHOST_EYE_OFFSET);
-      ghost.targetYaw = Math.atan2(peer.direction[1], peer.direction[0]);
+      ghost.target.set(...peer.position);
+      ghost.targetDir.set(...peer.direction).normalize();
     }
   }
 
   private animateGhosts(dt: number): void {
     const k = 1 - Math.exp(-dt * 14);
+    const up = new THREE.Vector3(0, 1, 0);
     for (const g of this.ghosts.values()) {
-      g.group.position.lerp(g.target, k);
-      let delta = g.targetYaw - g.yaw;
-      while (delta > Math.PI) delta -= Math.PI * 2;
-      while (delta < -Math.PI) delta += Math.PI * 2;
-      g.yaw += delta * k;
-      g.group.rotation.z = g.yaw;
+      const eye = new THREE.Vector3(g.target.x, g.target.y, g.target.z - GHOST_EYE_OFFSET);
+      g.group3d.position.lerp(eye, k);
+      g.group2d.position.lerp(g.target, k);
+      g.dir.lerp(g.targetDir, k).normalize();
+      g.group3d.rotation.z = Math.atan2(g.dir.y, g.dir.x);
+      g.beak2d.quaternion.setFromUnitVectors(up, g.dir);
       // Hide a ghost that is right on top of our own camera, so we are not inside it.
-      g.group.visible = g.group.position.distanceTo(this.camera.position) > GHOST_HEIGHT + 24;
+      g.group3d.visible = g.group3d.position.distanceTo(this.camera3d.position) > GHOST_HEIGHT + 24;
     }
   }
 
-  // ---- camera ----------------------------------------------------------------
+  // ---- framing ----------------------------------------------------------------------
 
   private extent(b: Bounds): number {
     return Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
   }
 
+  /** Shows all of `bounds` in every view. */
   frameBounds(bounds: Bounds | null): void {
     if (!bounds) {
-      this.controls.target.set(0, 0, 0);
-      this.camera.position.set(400, -400, 300);
+      this.camera3d.position.set(400, -400, 300);
+      this.yaw = Math.atan2(400, -400);
+      this.pitch = -0.5;
+      this.applyLook();
+      this.center2d = [0, 0, 0];
+      this.zoom2d = 0.5;
       return;
     }
     const center = new THREE.Vector3(
@@ -581,40 +985,45 @@ export class MapViewer {
     );
     const radius = Math.max(this.extent(bounds) / 2, 32);
     const dir = new THREE.Vector3(0.6, -0.8, 0.55).normalize();
-    this.controls.target.copy(center);
-    this.camera.position.copy(center).addScaledVector(dir, radius * 2.2);
-    this.controls.update();
+    this.camera3d.position.copy(center).addScaledVector(dir, radius * 1.6);
+    const look = center.clone().sub(this.camera3d.position).normalize();
+    this.yaw = Math.atan2(look.y, look.x);
+    this.pitch = Math.asin(look.z);
+    this.applyLook();
+    this.fit2D(bounds);
   }
 
-  /** Looks at a point or box from the current direction. */
+  /** Brings `bounds` into view: the 3D camera keeps its direction; the 2D views center on it. */
   focusOn(bounds: Bounds | Vec3): void {
-    const isBounds = !Array.isArray(bounds);
-    const min = isBounds ? bounds.min : bounds;
-    const max = isBounds ? bounds.max : bounds;
-    const center = new THREE.Vector3(
-      (min[0] + max[0]) / 2,
-      (min[1] + max[1]) / 2,
-      (min[2] + max[2]) / 2,
-    );
-    const radius = Math.max(Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2, 48);
-    const dir = this.camera.position.clone().sub(this.controls.target).normalize();
-    this.controls.target.copy(center);
-    this.camera.position.copy(center).addScaledVector(dir, radius * 3);
-    this.controls.update();
+    const b: Bounds = Array.isArray(bounds) ? { min: bounds, max: bounds } : bounds;
+    const center = new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
+    const radius = Math.max(this.extent(b) / 2, 48);
+    this.camera3d.position.copy(center).addScaledVector(this.lookDirection(), -radius * 2.4);
+    this.applyLook();
+    this.center2d = [center.x, center.y, center.z];
+    const smallest = Math.min(...(["xy", "xz", "yz"] as const).map((k) => this.paneRect(k)).filter(Boolean).map((r) => Math.min(r!.w, r!.h)));
+    if (Number.isFinite(smallest)) {
+      const fitZoom = smallest / (radius * 2 * 1.6);
+      if (fitZoom < this.zoom2d) this.zoom2d = fitZoom;
+    }
   }
 
-  /** The horizontal direction the camera faces, as a unit vector in the XY plane. */
-  horizontalForward(): [number, number] {
-    const d = new THREE.Vector3();
-    this.camera.getWorldDirection(d);
-    const len = Math.hypot(d.x, d.y);
-    return len < 1e-6 ? [0, 1] : [d.x / len, d.y / len];
+  private fit2D(bounds: Bounds): void {
+    let zoom = Infinity;
+    let center: Vec3 | null = null;
+    for (const kind of ["xy", "xz", "yz"] as const) {
+      const r = this.paneRect(kind) ?? { w: 600, h: 400 };
+      const f = fit2D(kind, bounds, r.w, r.h);
+      zoom = Math.min(zoom, f.zoom);
+      center = f.center;
+    }
+    if (center) this.center2d = center;
+    if (Number.isFinite(zoom)) this.zoom2d = zoom;
   }
 
   /** Renders one frame immediately (used by tests and screenshots). */
   renderNow(): void {
-    this.controls.update();
     this.animateGhosts(1);
-    this.renderer.render(this.scene, this.camera);
+    this.render();
   }
 }

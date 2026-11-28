@@ -1,4 +1,6 @@
-import "./style.css";
+import "@fontsource/ibm-plex-sans/400.css";
+import "@fontsource/ibm-plex-sans/600.css";
+import "./ui/theme.css";
 import {
   ApiError,
   adminDeleteRoom,

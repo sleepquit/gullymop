@@ -112,3 +112,17 @@ describe("collectTextureNames", () => {
     expect(scene.stats.brushes).toBe(1);
   });
 });
+
+describe("buildScene edges and object bounds", () => {
+  it("emits each edge of a box once, and bounds per brush", () => {
+    const brush = createBoxBrush([0, 0, 0], [64, 32, 16], "t");
+    const doc: MapDoc = {
+      format: "valve",
+      entities: [{ id: "w", properties: [["classname", "worldspawn"]], primitives: [brush] }],
+    };
+    const scene = buildScene({ doc, sizeOf: size64 });
+    const edges = [...scene.edges.values()][0]!;
+    expect(edges.length / 6).toBe(12);
+    expect(scene.objectBounds.get(brush.id)).toEqual({ min: [0, 0, 0], max: [64, 32, 16] });
+  });
+});

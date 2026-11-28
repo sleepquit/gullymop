@@ -16,16 +16,30 @@ section. See README.md for what exists and docs/DESIGN.md for the design.
 
 ## Editor completeness (phase 2)
 
-- Resize brushes (face and edge handles), rotate, scale, flip.
-- Create entities from the FGD (palette, defaults, property list driven by the
-  FGD, choices and flags widgets). The inspector shows only existing keys now.
-- Face and texture tools: select faces, alignment (offset, scale, rotation,
-  fit, align to face), copy/paste texture, texture browser.
+Done in the UI pass: TrenchBroom layout and look, 3D + top/front/side views,
+TrenchBroom camera and selection controls, drawing brushes, drag and keyboard
+moves with grid snapping, duplicate, copy/paste as `.map` text, grid size,
+entity placement from the FGD, FGD-driven property list, texture browser.
+
+Next, roughly in TrenchBroom's toolbar order:
+
+- Face selection (Shift+click) and the face inspector's attribute editor:
+  offset, scale, rotation, reset (Shift+R), fit, alignment shortcuts, UV view.
+- Resize brushes by dragging faces (TrenchBroom's permanent resize tool).
+- Flip (Ctrl+F, Ctrl+Alt+F) and 90° rotation (Alt+arrows); then the rotate,
+  scale and shear tools (R, T, G).
+- Clip tool (C), then vertex, edge and face tools (V, E, F); CSG (Ctrl+J, K, L,
+  Shift+K).
 - Layers and groups: create, rename, move items between them, hide/lock
-  (read-only today; TrenchBroom data is preserved).
-- Duplicate, copy/paste between rooms, grid size control, snapping settings.
-- 2D views (top, side) with the ghost icons from the design.
-- Clip, vertex, edge and CSG tools; linked groups; pinned 3D comments.
+  (Ctrl+G / Ctrl+Shift+G for groups). Layers can be shown and hidden today.
+- Smart property editors: flags as checkboxes, colors with a picker.
+- Paste at the mouse position (Ctrl+V pastes where the 3D view looks today).
+- Map view context menu, move trace line, compass, map bounds, selection
+  spikes and dimensions overlay.
+- Preferences: user-editable key bindings (the action table is ready for it),
+  mouse sensitivity and inversion, fly speed, FOV, theme colors.
+- Render only when something changes (the views redraw every frame today).
+- Linked groups; pinned 3D comments.
 - Verify Standard-format UV projection against real TrenchBroom output.
 
 ## Collaboration and history
@@ -72,11 +86,12 @@ section. See README.md for what exists and docs/DESIGN.md for the design.
 - Choose a license (GPLv3 or AGPL would allow porting TrenchBroom code).
 - Pick a final name (working titles: Gullymop, "Trenchcoat").
 - Contribution notes, issue templates, CI running `pnpm test` and `typecheck`.
-- Screenshots in the README.
 
 ## Dev notes
 
 - Browser tests so far were done by hand and with headless Chrome via
   puppeteer-core (scripts were not committed). Use two separate browser
   launches for two-user tests; a second tab in the same browser gets no frames.
-- Tests: mapcore 73, doc 24, server 60, client 17.
+- Tests: mapcore 73, doc 26, server 60, client 38.
+- `window.__gullymop` exposes the viewer, store and edit commands for scripted
+  browser checks.

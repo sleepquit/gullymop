@@ -365,3 +365,41 @@ describe("history: diff and restore", () => {
     void Y;
   });
 });
+
+describe("insertObjects (duplicate and paste)", () => {
+  it("adds cloned brushes and entities in one undoable step, with fresh ids", async () => {
+    const { cloneEntity, clonePrimitive } = await import("@gullymop/mapcore");
+    const { insertObjects } = await import("../src");
+    const map = createStarterMap();
+    const doc = new Y.Doc();
+    initDocFromMap(doc, map);
+    const undo = createUndoManager(doc);
+    const world = map.entities[0]!;
+    const brush = world.primitives[0]!;
+    const copy = clonePrimitive(brush);
+    expect(copy.id).not.toBe(brush.id);
+    if (copy.kind === "brush" && brush.kind === "brush") {
+      expect(copy.faces.map((f) => f.id)).not.toEqual(brush.faces.map((f) => f.id));
+      expect(copy.faces.map((f) => f.points)).toEqual(brush.faces.map((f) => f.points));
+    }
+    const entity = cloneEntity({ id: "e", properties: [["classname", "light"], ["origin", "0 0 0"]], primitives: [] });
+    insertObjects(doc, { primitives: [{ entityId: world.id, primitive: copy }], entities: [entity] });
+    let now = toMapDoc(doc);
+    expect(now.entities[0]!.primitives.map((p) => p.id)).toContain(copy.id);
+    expect(now.entities.find((e) => e.id === entity.id)).toBeTruthy();
+    undo.undo();
+    now = toMapDoc(doc);
+    expect(now.entities[0]!.primitives.map((p) => p.id)).not.toContain(copy.id);
+    expect(now.entities.find((e) => e.id === entity.id)).toBeUndefined();
+  });
+
+  it("skips primitives whose entity is gone", async () => {
+    const { clonePrimitive } = await import("@gullymop/mapcore");
+    const { insertObjects } = await import("../src");
+    const map = createStarterMap();
+    const doc = new Y.Doc();
+    initDocFromMap(doc, map);
+    insertObjects(doc, { primitives: [{ entityId: "nope", primitive: clonePrimitive(map.entities[0]!.primitives[0]!) }] });
+    expect(serializeMap(toMapDoc(doc))).toBe(serializeMap(map));
+  });
+});

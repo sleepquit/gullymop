@@ -29,7 +29,12 @@ export interface Peer {
   selection?: PresenceState["selection"];
 }
 
-const COLORS = ["#ff6b81", "#4dabf7", "#51cf66", "#fcc419", "#b197fc", "#ff922b", "#22b8cf", "#f06595"];
+/**
+ * Collaborator colors. None is red, orange or amber, so nobody's outline can
+ * be mistaken for your own selection (red, as in TrenchBroom) or a history
+ * highlight (amber).
+ */
+const COLORS = ["#4dabf7", "#51cf66", "#b197fc", "#22b8cf", "#a9e34b", "#748ffc", "#63e6be", "#e599f7"];
 
 export function colorFor(clientId: string): string {
   let h = 0;

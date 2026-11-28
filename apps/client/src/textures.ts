@@ -113,6 +113,8 @@ export class TextureLibrary {
 
   /** Image files available, for display. */
   imageCount = 0;
+  /** Texture names offered by the local folder, for the texture browser. */
+  private names: string[] = [];
 
   setFiles(entries: VFile[]): void {
     this.disposeAll();
@@ -121,13 +123,66 @@ export class TextureLibrary {
       .filter((e) => IMAGE_EXT.test(e.path))
       .sort((a, b) => a.path.length - b.path.length);
     this.imageCount = images.length;
+    const names = new Set<string>();
     for (const { path, file } of images) {
       const segments = normalizePath(path).replace(IMAGE_EXT, "").toLowerCase().split("/");
       for (let k = 0; k < segments.length; k++) {
         const key = segments.slice(k).join("/");
         if (!this.index.has(key)) this.index.set(key, file);
       }
+      // Name it the way a map would: the path below a "textures" folder, else just the file name.
+      const at = segments.lastIndexOf("textures");
+      names.add(at >= 0 && at < segments.length - 1 ? segments.slice(at + 1).join("/") : segments[segments.length - 1]!);
     }
+    this.names = [...names].sort();
+  }
+
+  /** Names of the images in the local folder. */
+  localNames(): string[] {
+    return this.names;
+  }
+
+  /** Names of the room's uploaded textures. */
+  remoteNames(): string[] {
+    return [...this.remote.keys()];
+  }
+
+  /** Draws a loaded texture into a canvas (for browser thumbnails). Returns false if it is not loaded yet. */
+  drawThumbnail(name: string, canvas: HTMLCanvasElement): boolean {
+    const t = this.cache.get(name);
+    if (!t) return false;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    const img = t.texture.image as
+      | (CanvasImageSource & { width: number; height: number })
+      | { data: Uint8Array | Uint8ClampedArray; width: number; height: number }
+      | undefined;
+    if (!img) return false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if ("data" in img && img.data) {
+      const tmp = document.createElement("canvas");
+      tmp.width = img.width;
+      tmp.height = img.height;
+      const pixels = new Uint8ClampedArray(img.width * img.height * 4);
+      pixels.set(img.data.subarray(0, pixels.length));
+      const data = new ImageData(pixels, img.width, img.height);
+      tmp.getContext("2d")!.putImageData(data, 0, 0);
+      ctx.save();
+      // Data textures are stored bottom-up.
+      ctx.translate(0, canvas.height);
+      ctx.scale(1, -1);
+      ctx.drawImage(tmp, 0, 0, canvas.width, canvas.height);
+      ctx.restore();
+    } else {
+      ctx.drawImage(img as CanvasImageSource, 0, 0, canvas.width, canvas.height);
+    }
+    return true;
+  }
+
+  /** Pixel size of a texture, if loaded. */
+  loadedSize(name: string): { width: number; height: number; placeholder: boolean } | undefined {
+    const t = this.cache.get(name);
+    return t ? { width: t.width, height: t.height, placeholder: t.placeholder } : undefined;
   }
 
   private lookup(name: string): File | undefined {

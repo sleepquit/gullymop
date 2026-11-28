@@ -7,9 +7,14 @@ the `.map` file as the format you can always take away.
 
 > **Status: working prototype.** Rooms, live multi-user editing of brushes and
 > entities, presence, chat, texture upload, version history, admin tools and
-> public maps all work. The editor itself is still basic: you can move, add and
-> delete brushes and edit entity properties, but there are no resize, rotate,
-> clip or vertex tools yet. See [TODO.md](TODO.md) for what is next.
+> public maps all work. The editor now has TrenchBroom's layout and controls:
+> a 3D view plus top, front and side views, a menu bar and toolbar, the Map,
+> Entity and Face inspectors, and TrenchBroom's default shortcuts. You can
+> draw, move, duplicate, copy and paste brushes, place entities and edit their
+> properties. TrenchBroom's modal tools (clip, vertex, rotate, scale and so on)
+> are not built yet. See [TODO.md](TODO.md) for what is next.
+
+![Two people editing the demo map](docs/screenshots/editor.png)
 
 ## Goals
 
@@ -34,7 +39,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design decisions and
 | `packages/mapcore` | `.map` model, parser and serializer, brush geometry, FGD and `GameConfig.cfg` readers, TrenchBroom layer helpers (TypeScript) |
 | `packages/doc` | Shared Yjs map document: model, editing operations, per-user undo, history diff and restore, texture list |
 | `apps/server` | Room server: REST + WebSocket sync, persistence, expiry, chat, texture storage, checkpoints, admin, public maps, `admin` CLI |
-| `apps/client` | Browser app (Vite + three.js): lobby, map viewer, room editor, admin page |
+| `apps/client` | Browser app (Vite + Preact + three.js): lobby, editor (TrenchBroom layout, 3D and 2D views), admin page |
 | `docs/DESIGN.md` | Design decisions |
 | `TODO.md` | Open work, known issues and notes for the next session |
 
@@ -74,33 +79,79 @@ with **Join** or **Watch** buttons and a password box on locked rooms. You can
 **Create a room** from a blank starter map or a `.map` file, with an optional
 password and editor limit. Room names are unique (ignoring case and extra
 spaces); a blank name becomes "&lt;your name&gt;'s room", numbered if taken.
-A room link (`/#room=<id>`) goes straight into the room. *Open the map viewer*
-looks at a map on your own computer; from there *Start a room with this map*
-shares it.
+A room link (`/#room=<id>`) goes straight into the room. *Open the editor*
+looks at a map on your own computer; from there *File › Start a Room with
+This Map* shares it.
 
-### Editing in a room
+### The editor
 
-- **Select:** click (Shift adds). **Move:** drag (Alt drags vertically) or use the arrow keys (8 units; Alt = 1, Ctrl = 64)
-  and Page Up/Down. **Delete** removes. **Ctrl+Z / Ctrl+Shift+Z** undo and redo
-  only your own edits. *Add box* drops a brush at the camera target.
-- **Entities:** click an entity to edit its key/value properties.
-- **Camera:** drag orbits, right-drag looks around, middle-drag pans, wheel
-  zooms, W A S D flies (Q/E down/up, Shift faster).
-- **Presence:** collaborators appear as ghosts with name labels, and their
-  selections are outlined in their color.
-- **Chat:** per room, the last 200 messages are kept with the room.
+The window is laid out like TrenchBroom's: a menu bar and a toolbar on top,
+the map views in the middle, the **inspector** on the right (Map, Entity, Face
+and Room tabs; Ctrl+1/2/3, and Ctrl+6 for Room), the **info panel** at the
+bottom (Chat, Console, Issues; Ctrl+4 shows or hides it, Ctrl+5 the
+inspector), and a status bar. The dividers can be dragged. *Help › Keyboard
+Shortcuts* (F1) lists every binding.
+
+**Views.** A 3D view and the top (XY), front (XZ) and side (YZ) views. *View
+› Layout* picks one to four views; Space cycles the view that can change, and
+Ctrl+Space maximizes the view under the mouse. The 2D views share one zoom
+and pan together along shared axes. The keyboard talks to the view under the
+mouse (highlighted), as in TrenchBroom.
+
+**Camera** (TrenchBroom's controls). 3D: right drag looks around, Alt + right
+drag orbits the point you clicked, middle drag pans, the wheel moves forward
+and back, W A S D fly with Q up and X down (Shift faster), and the wheel with
+the right button held changes fly speed. 2D: right or middle drag pans, the
+wheel zooms at the cursor. Ctrl+U focuses on the selection; Ctrl+Shift+U
+frames the whole map.
+
+**Selecting.** Click selects; Ctrl+click adds or removes; clicking empty space
+deselects; Ctrl + drag paint-selects. In 2D views the smallest object under the
+cursor wins, so you can pick things behind others. Double click a brush of an
+entity to select the entity. Ctrl+A selects all, Ctrl+Shift+A deselects,
+Ctrl+Alt+A inverts, Ctrl+B selects siblings. Esc cancels a drag or deselects.
+
+**Editing** (in a room; spectators and local maps are read only).
+- *Draw a brush:* with nothing selected, left drag in empty space. In 3D it is
+  drawn on the floor under the cursor, one grid step tall (Shift for a square);
+  in 2D its depth comes from the last selection. It gets the current texture
+  (Face tab).
+- *Move:* drag a selected object (3D: on the floor plane, Alt for up and down;
+  Shift keeps to one axis), or use the arrow keys and Page Up/Down. Moves snap
+  to the grid. Ctrl + drag or Ctrl + arrow duplicates and moves. Texture lock
+  is on.
+- *Grid:* 1–9 set 1 to 256, + and − step, 0 shows or hides the grid, Alt+0
+  toggles snapping, Ctrl + Alt + wheel changes it too.
+- Ctrl+D duplicates in place; Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste as
+  `.map` text (so you can paste between rooms, and to and from TrenchBroom);
+  Ctrl+Alt+V pastes at the original position; Delete removes; Ctrl+Z and
+  Ctrl+Shift+Z undo and redo only your own edits. Ctrl+S downloads the `.map`.
+- *Entities:* the Entity tab shows the selected entity's properties (the
+  worldspawn when nothing is selected), with the FGD's other keys and defaults
+  listed in italics and choice lists as drop-downs. Add and remove keys there.
+  The entity browser lists the FGD's classes: drag a point entity into a view
+  to place it, or double click to place it where the 3D view looks; for a
+  brush class, select brushes and double click to make them that entity.
+- *Textures:* the Face tab's browser shows the textures used in the map, the
+  room's uploads or your own folder. Click to make one current; double click
+  (or *Apply to selection*) to put it on the selected brushes.
+
+**Presence.** Collaborators appear as ghosts in 3D and as dots with a facing
+marker and name in the 2D views; their selections are outlined in their color
+(never red, which is yours). The Room tab lists who is here.
+- **Chat:** in the info panel, per room; the last 200 messages are kept with the room.
 - **Export:** *Download .map* saves the current map. Rooms are temporary, so do
   this often.
 
 ### Textures
 
-The viewer reads textures from a local folder (**Open game folder…**, or drop
+The editor reads textures from a local folder (*File › Open Game Folder…*, or drop
 one on the page): PNG, JPEG, WebP and TGA, matched by name anywhere in the
 folder, with `GameConfig.cfg` and `.fgd` files picked up from it too. Missing
 textures show as colored placeholders with their name. `.wad` and `.pak`
 packages are not read yet.
 
-In a room, **Room textures → Upload…** adds images for everyone (up to 4 MB
+In a room, the Room tab's **Room textures → Upload…** adds images for everyone (up to 4 MB
 each, 500 per room, 64 MB total; the file name becomes the texture name).
 *Apply* puts one on the selected brushes. Uploading under an existing name, or
 *Replace*, swaps it for everyone at once. *Share mine* uploads the textures
@@ -110,7 +161,7 @@ uses them.
 
 ### History
 
-*Save* stores a named checkpoint (up to 30 per room). The server also saves one
+The Room tab's *History* section: *Save* stores a named checkpoint (up to 30 per room). The server also saves one
 automatically every 10 minutes while the map is changing, and after everyone
 leaves (the newest 20 are kept). Click a checkpoint to see what was deleted,
 changed or added since. Each item can be shown (outlined in amber at its old
@@ -121,7 +172,7 @@ they need.
 
 ### Public maps
 
-A room's creator can open **Public map** in the room panel, tick *List this map
+A room's creator can use **Public map** in the Room tab, tick *List this map
 in Public maps*, pick a license and a credit line, and save. The map then
 appears in the lobby's *Public maps* list, where anyone can **View** it (read
 only, with its textures), **Download .map** if the license allows, or join the

@@ -16,7 +16,7 @@ export {
   type Plane,
   type TextureSize,
 } from "./geometry";
-export { createBoxBrush, translateBrush, translateFace } from "./brush";
+export { clonePrimitive, createBoxBrush, translateBrush, translateFace } from "./brush";
 export { DEFAULT_LAYER_ID, resolveTbLayers, type TbLayer, type TbLayerInfo } from "./tb";
 export {
   GameConfigError,
@@ -43,4 +43,4 @@ export {
   type FgdReader,
   type PropertyDef,
 } from "./fgd";
-export { classname, docsEqual, getProperty, removeProperty, setProperty, worldspawn } from "./entity";
+export { classname, cloneEntity, docsEqual, getProperty, removeProperty, setProperty, worldspawn } from "./entity";

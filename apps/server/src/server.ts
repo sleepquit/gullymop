@@ -33,6 +33,8 @@ const MIME: Record<string, string> = {
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".map": "application/json",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
 };
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

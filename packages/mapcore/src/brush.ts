@@ -1,5 +1,5 @@
 import { facePlane, paraxialAxes } from "./geometry";
-import type { Brush, Face, MapFormat, Vec3 } from "./types";
+import type { Brush, Face, MapFormat, Primitive, Vec3 } from "./types";
 import { dot } from "./vec";
 
 /**
@@ -95,4 +95,10 @@ export function createBoxBrush(
   });
 
   return { kind: "brush", id: newId(), faces };
+}
+
+/** A copy of a primitive with fresh ids (for duplicate and paste). Geometry and texturing are kept. */
+export function clonePrimitive(prim: Primitive, newId: () => string = () => globalThis.crypto.randomUUID()): Primitive {
+  if (prim.kind === "opaque") return { kind: "opaque", id: newId(), raw: prim.raw };
+  return { kind: "brush", id: newId(), faces: prim.faces.map((f) => ({ ...structuredClone(f), id: newId() })) };
 }

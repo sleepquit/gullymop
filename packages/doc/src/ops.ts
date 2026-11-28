@@ -5,6 +5,7 @@ import {
   translateBrush,
   type Brush,
   type Entity,
+  type Primitive,
   type Vec3,
 } from "@gullymop/mapcore";
 import {
@@ -149,6 +150,28 @@ export function addBrush(doc: Y.Doc, entityId: string, brush: Brush, options?: O
     if (!prims) return;
     r.primitives.set(brush.id, writePrimitive(brush));
     prims.push([brush.id]);
+  }, originOf(options));
+}
+
+/**
+ * Adds several things at once as one edit (one undo step): primitives into
+ * existing entities, and whole new entities. Used by duplicate and paste.
+ * Primitives whose entity no longer exists are skipped.
+ */
+export function insertObjects(
+  doc: Y.Doc,
+  items: { primitives?: Array<{ entityId: string; primitive: Primitive }>; entities?: Entity[] },
+  options?: OpOptions,
+): void {
+  const r = roots(doc);
+  doc.transact(() => {
+    for (const { entityId, primitive } of items.primitives ?? []) {
+      const prims = r.entities.get(entityId)?.get("primitives") as Y.Array<string> | undefined;
+      if (!prims) continue;
+      r.primitives.set(primitive.id, writePrimitive(primitive));
+      prims.push([primitive.id]);
+    }
+    for (const entity of items.entities ?? []) writeEntity(r, entity);
   }, originOf(options));
 }
 

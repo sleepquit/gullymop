@@ -1,0 +1,149 @@
+import { computed, signal } from "@preact/signals";
+import type { Bounds, EntityIndex, GameConfig, MapDoc } from "@gullymop/mapcore";
+import type { CheckpointSummary, License, PublicMapSummary, RoomSummary } from "../api";
+import type { BuiltScene } from "../meshbuild";
+import { emptySelection, type Selection } from "../selection";
+import type { ChatMessage, Peer, Session } from "../session";
+import type { LayoutCount, PaneKind } from "../views";
+
+/**
+ * Application state as signals. Components read `.value` and re-render when
+ * it changes; the controller modules write them.
+ */
+
+export type Mode = "lobby" | "joining" | "local" | "public" | "room";
+export type InspectorTab = "map" | "entity" | "face" | "room";
+export type InfoTab = "chat" | "console" | "issues";
+export type Level = "info" | "warn" | "error";
+
+export interface LogEntry {
+  id: number;
+  at: number;
+  level: Level;
+  text: string;
+}
+
+export interface Reviewing {
+  info: CheckpointSummary;
+  map: MapDoc;
+  textures: Record<string, { hash: string; ext: string; bytes: number; by: string; at: number }>;
+}
+
+const stored = <T,>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(`gullymop.${key}`);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+};
+
+export const persist = (key: string, value: unknown): void => {
+  try {
+    localStorage.setItem(`gullymop.${key}`, JSON.stringify(value));
+  } catch {
+    /* private mode */
+  }
+};
+
+// ---- where the user is ----------------------------------------------------------
+export const mode = signal<Mode>(/#room=[A-Za-z0-9]+/.test(location.hash) ? "joining" : "lobby");
+export const session = signal<Session | undefined>(undefined);
+/** A public map being looked at (read only), outside any room. */
+export const publicView = signal<{ map: PublicMapSummary; doc: MapDoc } | undefined>(undefined);
+export const userName = signal<string>(stored<string>("name", ""));
+
+// ---- the map ------------------------------------------------------------------------
+export const currentDoc = signal<MapDoc | undefined>(undefined);
+export const built = signal<BuiltScene | undefined>(undefined);
+export const selection = signal<Selection>(emptySelection());
+/** Bounds of the most recent selection; new brushes drawn in 2D take their depth from it. */
+export const lastSelectionBounds = signal<Bounds | null>(null);
+export const hiddenLayers = signal<Set<string>>(new Set());
+export const textureStats = signal({ used: 0, found: 0 });
+/** TrenchBroom's "current material": what new brushes get. */
+export const currentTexture = signal<string | undefined>(undefined);
+export const mapLabel = signal<string>("");
+
+// ---- game resources --------------------------------------------------------------
+export const gameConfig = signal<GameConfig | undefined>(undefined);
+export const entityDefs = signal<EntityIndex | undefined>(undefined);
+export const fgdClassCount = signal(0);
+export const localMaps = signal<string[]>([]);
+export const selectedMap = signal<string | undefined>(undefined);
+export const demoMode = signal(false);
+/** Bumped when the local folder or room textures change, so the texture browser refreshes. */
+export const textureVersion = signal(0);
+
+// ---- view settings (remembered) ------------------------------------------------
+export const grid = signal<number>(stored("grid", 8));
+export const snapToGrid = signal<boolean>(stored("snap", true));
+export const showGrid = signal<boolean>(stored("showGrid", true));
+export const layout = signal<LayoutCount>(stored<LayoutCount>("layout", 4));
+export const cycle = signal(0);
+export const maximized = signal<PaneKind | null>(null);
+export const focusedPane = signal<PaneKind>("3d");
+export const showTextures = signal<boolean>(stored("showTextures", true));
+export const showFaces = signal<boolean>(stored("showFaces", true));
+export const inspectorTab = signal<InspectorTab>("entity");
+export const infoTab = signal<InfoTab>("console");
+export const showInspector = signal<boolean>(stored("showInspector", true));
+export const showInfo = signal<boolean>(stored("showInfo", true));
+export const showToolbar = signal<boolean>(stored("showToolbar", true));
+export const textureLock = signal<boolean>(true);
+
+// ---- messages ------------------------------------------------------------------------
+export const log = signal<LogEntry[]>([]);
+export const unreadConsole = signal(0);
+let logId = 0;
+export function logMessage(level: Level, text: string): void {
+  log.value = [...log.value.slice(-300), { id: ++logId, at: Date.now(), level, text }];
+  if (infoTab.value !== "console" || !showInfo.value) unreadConsole.value++;
+}
+/** A short notice shown in the status bar (and kept in the console). */
+export const notice = signal<{ level: Level; text: string } | null>(null);
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+export function notify(level: Level, text: string): void {
+  logMessage(level, text);
+  notice.value = { level, text };
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => (notice.value = null), level === "info" ? 4000 : 8000);
+}
+
+// ---- room ----------------------------------------------------------------------------
+export const roomInfo = signal<RoomSummary | undefined>(undefined);
+export const connection = signal<string>("");
+export const peers = signal<Peer[]>([]);
+export const chat = signal<ChatMessage[]>([]);
+export const unreadChat = signal(0);
+export const checkpoints = signal<CheckpointSummary[]>([]);
+export const reviewing = signal<Reviewing | undefined>(undefined);
+export const roomTextures = signal<Array<[string, { hash: string; ext: string; bytes: number; by: string; at: number }]>>([]);
+export const isAdmin = signal(false);
+
+// ---- lobby -----------------------------------------------------------------------------
+export const rooms = signal<RoomSummary[] | null>(null);
+export const roomsError = signal<string>("");
+export const publicMaps = signal<PublicMapSummary[] | null>(null);
+export const lobbyMessage = signal<string>("");
+export const pendingFocusRoom = signal<string | undefined>(undefined);
+export const serverConfig = signal<{ idleDays: number; maxEditorsLimit: number; allowUnlisted: boolean; licenses: License[] } | undefined>(
+  undefined,
+);
+export const licenses = computed(() => serverConfig.value?.licenses ?? []);
+export const idleDays = computed(() => serverConfig.value?.idleDays ?? 7);
+
+// ---- derived ------------------------------------------------------------------------
+export const inEditor = computed(() => mode.value !== "lobby");
+/** Bumped whenever the shared document changes or the session's state does. */
+export const docTick = signal(0);
+export const canEdit = computed(() => {
+  const s = session.value;
+  void connection.value;
+  void docTick.value;
+  return s !== undefined && s.role === "editor" && s.ready;
+});
+export const isSpectator = computed(() => session.value?.role === "spectator");
+
+/** UI dialogs. */
+export const dialog = signal<null | "shortcuts" | "about" | "publicMap">(null);

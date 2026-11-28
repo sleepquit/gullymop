@@ -78,6 +78,10 @@ export interface BuiltScene {
   bounds: Bounds | null;
   /** Bounds of each entity that has geometry or an origin, by entity index. */
   entityBounds: Map<number, Bounds>;
+  /** Bounds of each brush (by brush id) and each point entity (by entity id). */
+  objectBounds: Map<string, Bounds>;
+  /** Brush edges per layer, as pairs of xyz points (each edge once), for the 2D views. */
+  edges: Map<string, Float32Array>;
   stats: SceneStats;
 }
 
@@ -130,6 +134,8 @@ export function buildScene(input: BuildInput): BuiltScene {
   const { layers, entityLayer } = resolveTbLayers(doc);
 
   const acc = new Map<string, Map<string, Accumulator>>();
+  const edgeAcc = new Map<string, number[]>();
+  const objectBounds = new Map<string, Bounds>();
   const points: PointMarker[] = [];
   const problems: ProblemEntry[] = [];
   const stats: SceneStats = {
@@ -199,10 +205,32 @@ export function buildScene(input: BuildInput): BuiltScene {
         }
       });
 
+      let brushBounds: Bounds | null = null;
       for (const v of geometry.vertices) {
         if (Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) <= DRAW_LIMIT) {
           bounds = grow(bounds, v);
+          brushBounds = grow(brushBounds, v);
           growEntity(entityIndex, v);
+        }
+      }
+      if (brushBounds) objectBounds.set(prim.id, brushBounds);
+
+      // Each edge is shared by two faces; keep it once.
+      let edges = edgeAcc.get(layerId);
+      if (!edges) edgeAcc.set(layerId, (edges = []));
+      const seen = new Set<string>();
+      for (const fg of geometry.faces) {
+        const n = fg.vertices.length;
+        if (n < 2 || fg.vertices.some((v) => Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) > DRAW_LIMIT)) continue;
+        for (let i = 0; i < n; i++) {
+          const a = fg.vertices[i]!;
+          const b = fg.vertices[(i + 1) % n]!;
+          const ka = a.map((x) => x.toFixed(3)).join(",");
+          const kb = b.map((x) => x.toFixed(3)).join(",");
+          const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          edges.push(a[0], a[1], a[2], b[0], b[1], b[2]);
         }
       }
 
@@ -246,8 +274,11 @@ export function buildScene(input: BuildInput): BuiltScene {
         });
         bounds = grow(bounds, origin);
         const size = def?.size ?? { min: [-8, -8, -8] as Vec3, max: [8, 8, 8] as Vec3 };
-        growEntity(entityIndex, [origin[0] + size.min[0], origin[1] + size.min[1], origin[2] + size.min[2]]);
-        growEntity(entityIndex, [origin[0] + size.max[0], origin[1] + size.max[1], origin[2] + size.max[2]]);
+        const lo: Vec3 = [origin[0] + size.min[0], origin[1] + size.min[1], origin[2] + size.min[2]];
+        const hi: Vec3 = [origin[0] + size.max[0], origin[1] + size.max[1], origin[2] + size.max[2]];
+        growEntity(entityIndex, lo);
+        growEntity(entityIndex, hi);
+        objectBounds.set(entity.id, { min: lo, max: hi });
       }
     }
   });
@@ -266,5 +297,8 @@ export function buildScene(input: BuildInput): BuiltScene {
     );
   }
 
-  return { layers, batches, points, problems, bounds, entityBounds, stats };
+  const edges = new Map<string, Float32Array>();
+  for (const [layerId, list] of edgeAcc) edges.set(layerId, new Float32Array(list));
+
+  return { layers, batches, points, problems, bounds, entityBounds, objectBounds, edges, stats };
 }

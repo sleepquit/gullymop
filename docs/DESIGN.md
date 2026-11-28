@@ -34,9 +34,46 @@ it chose a simpler path:
 - **Room names are unique** (case and spacing ignored); not in the original plan.
 - **Tickets:** passwords use scrypt; the join ticket lasts 12 hours. Seats are
   freed as soon as the connection drops (no 2-minute hold).
-- **Editor:** brushes and entities can be selected, moved (drag, arrows), added
-  (boxes), deleted, and entity properties edited. Resize, rotate, clip, vertex
-  and face tools, layers and groups editing, and 2D views are not built.
+- **Editor:** TrenchBroom's layout and controls (see "User interface" below).
+  Brushes can be drawn, selected, moved, duplicated, copied and pasted (as
+  `.map` text) and deleted; point entities placed from the FGD; entity
+  properties edited with the FGD's keys and defaults. Resize, rotate, clip,
+  vertex and face tools, per-face texturing, and layers and groups editing are
+  not built.
+
+## User interface
+
+Decided in the "first release" pass:
+
+- **Near-copy of TrenchBroom's window**, so its users feel at home: menu bar,
+  toolbar (tools on B C V E F R T G, most not built yet), map views in the
+  middle, inspector on the right with Map / Entity / Face tabs plus a **Room**
+  tab for collaboration (people, room textures, history, public map), info
+  panel at the bottom with **Chat** next to Console and Issues, status bar.
+  Dividers drag; toolbar, inspector and info panel toggle with TrenchBroom's
+  shortcuts.
+- **Controls and shortcuts are TrenchBroom's defaults**, kept in one action
+  table (`apps/client/src/app/actions.ts`) that drives the menus, toolbar,
+  keyboard and the shortcuts dialog. That table is where user-editable
+  bindings would hook in. "Ctrl" also matches Command on macOS. TrenchBroom's
+  "Maximize Current View" is Meta+Space there; here it is Ctrl+Space because
+  the Super key is usually taken by the desktop.
+- **Views:** one WebGL canvas behind a CSS grid of pane frames; each pane is a
+  scissored viewport, so textures and geometry upload once. three.js layers
+  separate what each view draws (textured faces in 3D, edges and a shader grid
+  in 2D). The 2D views share one center and zoom (TrenchBroom's linked views).
+  1–4 pane layouts with Space cycling in TrenchBroom's order. The old "cut
+  above height" slider was dropped; the 2D views cover that need.
+- **Look:** a pastel Motif / CDE theme (raised and sunken bevels, rose title
+  bar, IBM Plex Sans and Mono, bundled with the app so a self-hosted server
+  needs no font CDN). Every color is a CSS variable in `ui/theme.css`. Map
+  views keep TrenchBroom's dark background and red selection; collaborator
+  colors avoid red, orange and amber so they never read as your selection or
+  a history highlight.
+- **Framework:** Preact with signals, JSX compiled by Vite's esbuild (no Babel).
+  App state lives in signals (`app/store.ts`); editing and room logic in plain
+  modules (`app/controller.ts`, `app/edit.ts`, `app/input.ts`); the three.js
+  viewer is a plain class the components never re-render.
 
 ## Scope and principles
 

@@ -1,3 +1,4 @@
+import { clonePrimitive } from "./brush";
 import type { Entity, MapDoc } from "./types";
 
 export function getProperty(entity: Entity, key: string): string | undefined {
@@ -33,4 +34,13 @@ export function worldspawn(doc: MapDoc): Entity | undefined {
 export function docsEqual(a: MapDoc, b: MapDoc): boolean {
   const strip = (_key: string, value: unknown): unknown => (_key === "id" ? undefined : value);
   return JSON.stringify(a, strip) === JSON.stringify(b, strip);
+}
+
+/** A copy of an entity, its properties and its primitives, with fresh ids. */
+export function cloneEntity(entity: Entity, newId: () => string = () => globalThis.crypto.randomUUID()): Entity {
+  return {
+    id: newId(),
+    properties: entity.properties.map(([k, v]) => [k, v]),
+    primitives: entity.primitives.map((p) => clonePrimitive(p, newId)),
+  };
 }

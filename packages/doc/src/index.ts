@@ -16,6 +16,7 @@ export {
   deleteBrushes,
   deleteEntities,
   entityOfBrush,
+  insertObjects,
   moveBrushes,
   moveEntities,
   removeProperty,
