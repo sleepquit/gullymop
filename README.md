@@ -175,7 +175,8 @@ volume. Esc cancels a drag, then the tool, then the selection.
   (new things go there), right click or ⋯ to rename, lock (shared), delete, or
   move the selection into it. Hiding a layer is just for you. Ctrl+G groups,
   Ctrl+Shift+G ungroups, Ctrl+Alt+G renames; a group is picked as a whole,
-  double click opens it to work inside, double click outside closes it.
+  double click opens it to work inside (a dashed box shows its extent),
+  double click outside closes it.
   *View › Hide / Isolate / Show All* (Ctrl+Alt+I, Ctrl+I, Ctrl+Shift+I) are
   just for you too.
 - *Finding things:* the 2D views label the selection's size; *View › Entity

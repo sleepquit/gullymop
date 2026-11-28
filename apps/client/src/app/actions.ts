@@ -3,6 +3,7 @@ import { CYCLES, GRID_SIZES, type LayoutCount, type PaneKind } from "../views";
 import * as C from "./controller";
 import * as E from "./edit";
 import * as F from "./faces";
+import "./groupbounds";
 import * as L from "./links";
 import * as Lk from "./leaks";
 import * as O from "./organize";

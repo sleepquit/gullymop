@@ -23,7 +23,7 @@ face selection and texture alignment, layers, groups, hide/isolate, select
 touching/inside/tall, replace texture, smart flags and color editors,
 context menu, paste at the mouse, undo restoring the selection, entity
 link lines, selection dimensions in 2D, select by line number, move camera
-to, point and portal files.
+to, point and portal files, group bounds.
 
 Still to do, roughly in order of how much TrenchBroom users will miss them:
 
@@ -33,7 +33,7 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
   face); justify buttons; texture alignment shortcuts in 2D views.
 - Standard-format texture lock for rotation, scale and shear (Valve is exact;
   Standard faces keep their alignment numbers, so the texture slides).
-- Linked groups; group bounds drawn in 2D; renaming groups from the Map tab.
+- Linked groups; renaming groups from the Map tab.
 - Camera bookmarks.
 - Model display for point entities; map bounds.
 - Selection spikes and dimensions in 3D, compass, move trace line.

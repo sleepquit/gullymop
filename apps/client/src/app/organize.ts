@@ -3,7 +3,7 @@ import { classname, computeBrushGeometry, getProperty, intersectBrushes, type Br
 import { nextTbId } from "../objects";
 import { emptySelection, expandSelection, groupByTbId, isContainerEntity, setOpenGroups, type Selection } from "../selection";
 import { VIEW_AXES } from "../views";
-import { refreshMap, queueRebuild, setSelection } from "./controller";
+import { queueRebuild, refreshMap, setSelection, updateHighlights } from "./controller";
 import { deleteSelection } from "./edit";
 import { selectedBrushes } from "./shape";
 import * as S from "./store";
@@ -253,6 +253,7 @@ export function openGroup(g: Entity): void {
   }
   setOpenGroups(chain);
   S.openGroupId.value = getProperty(g, "_tb_id") ?? null;
+  updateHighlights();
   S.notify("info", `Editing group “${getProperty(g, "_tb_name") ?? ""}”. Double click outside to close it.`);
 }
 
