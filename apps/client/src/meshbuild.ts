@@ -1,6 +1,10 @@
 import {
   classname,
   computeBrushGeometry,
+  entityAngles,
+  modelAttribute,
+  resolveModel,
+  type ModelRef,
   faceTexCoords,
   flattenEntityDef,
   getProperty,
@@ -49,6 +53,10 @@ export interface PointMarker {
   /** 0..1 */
   color: [number, number, number];
   layerId: string;
+  /** Model to show in place of the box, from the class's model(...) attribute. */
+  model?: ModelRef;
+  /** [pitch, yaw, roll] degrees. */
+  angles: Vec3;
 }
 
 export interface ProblemEntry {
@@ -258,6 +266,8 @@ export function buildScene(input: BuildInput): BuiltScene {
       const origin = parseOrigin(getProperty(entity, "origin"));
       if (origin) {
         const def = entityDefs ? flattenEntityDef(entityDefs, name) : undefined;
+        const prop = (k: string): string | undefined => getProperty(entity, k);
+        const model = def ? resolveModel(modelAttribute(def), prop) : null;
         points.push({
           entityIndex,
           entityId: entity.id,
@@ -266,6 +276,8 @@ export function buildScene(input: BuildInput): BuiltScene {
           size: def?.size ?? { min: [-8, -8, -8], max: [8, 8, 8] },
           color: def?.color ?? defaultColor,
           layerId,
+          angles: entityAngles(prop),
+          ...(model ? { model } : {}),
         });
         bounds = grow(bounds, origin);
         const size = def?.size ?? { min: [-8, -8, -8] as Vec3, max: [8, 8, 8] as Vec3 };

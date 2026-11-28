@@ -461,16 +461,19 @@ export function flattenEntityDef(index: EntityIndex, classname: string): EntityD
 
     let size = def.size;
     let color = def.color;
+    const attributes = [...def.attributes];
     for (const baseName of def.base) {
       const base = flatten(baseName, nextStack);
       if (!base) continue;
       base.properties.forEach(put);
       size ??= base.size;
       color ??= base.color;
+      // Inherit attributes (such as model(...)) the class does not set itself.
+      for (const a of base.attributes) if (a.name !== "base" && !attributes.some((x) => x.name === a.name)) attributes.push(a);
     }
     def.properties.forEach(put);
 
-    const result: EntityDef = { ...def, properties, base: [] };
+    const result: EntityDef = { ...def, attributes, properties, base: [] };
     if (size) result.size = size;
     if (color) result.color = color;
     return result;

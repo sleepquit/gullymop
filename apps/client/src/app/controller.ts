@@ -41,6 +41,7 @@ import { isLeakFile, loadLeakFile } from "./leaks";
 import { TextureLibrary } from "../textures";
 import { MapViewer, SELECTION_COLOR } from "../viewer";
 import { makeZip } from "../zip";
+import { ModelLibrary } from "../models";
 import { VirtualFs, basename, dirname, entriesFromDataTransfer, expandPaks, joinPath, type VFile } from "../vfs";
 import { unionBounds } from "../views";
 import * as S from "./store";
@@ -53,7 +54,16 @@ import * as S from "./store";
 
 export const vfs = new VirtualFs();
 export const textures = new TextureLibrary();
+export const models = new ModelLibrary(vfs, () => textures.quakePalette());
+models.onLoaded = () => {
+  const scene = S.built.value;
+  if (!scene) return;
+  viewer.setContent(scene, textures, S.hiddenLayers.value, { keepCamera: true });
+  viewer.setWireframe(!S.showFaces.value);
+  updateHighlights();
+};
 export const viewer = new MapViewer();
+viewer.models = models;
 
 export const errorText = (e: unknown): string => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -70,6 +80,7 @@ async function refreshResources(): Promise<void> {
   S.entityDefs.value = undefined;
   S.fgdClassCount.value = 0;
   textures.setFiles(vfs.entries());
+  models.clear();
   const wads = await textures.indexWads(vfs.entries());
   if (wads.wads > 0) {
     S.logMessage("info", `Loaded ${wads.textures} textures from ${wads.wads} WAD file${wads.wads === 1 ? "" : "s"}.`);

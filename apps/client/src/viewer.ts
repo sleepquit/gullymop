@@ -322,6 +322,8 @@ export class MapViewer {
   onCameraChange: ((position: Vec3, direction: Vec3) => void) | undefined;
   /** Called (unthrottled) whenever the 3D camera has moved, before the frame draws. */
   onCameraMoved: (() => void) | undefined;
+  /** Point entity models, when a game folder is open. */
+  models: { get(ref: import("@gullymop/mapcore").ModelRef): { geometry: THREE.BufferGeometry; material: THREE.MeshBasicMaterial } | null } | undefined;
   private lastMoved = new THREE.Vector3(Number.NaN, 0, 0);
   /** Which pane the keyboard talks to (TrenchBroom: focus follows the mouse). */
   focused: PaneKind = "3d";
@@ -334,7 +336,7 @@ export class MapViewer {
   private overlays = new Map<string, THREE.Group>();
   private ghosts = new Map<string, Ghost>();
   private layerGroups = new Map<string, THREE.Group>();
-  private materials: THREE.MeshLambertMaterial[] = [];
+  private materials: Array<THREE.MeshLambertMaterial | THREE.MeshBasicMaterial> = [];
   private disposables: Array<{ dispose(): void }> = [];
   private preview: THREE.Group | null = null;
   private wireframe = false;
@@ -875,6 +877,23 @@ export class MapViewer {
       this.disposables.push(box, fill, edges.geometry);
       mesh.userData["entityId"] = p.entityId;
       groupFor(p.layerId).add(mesh);
+      // A model, when the game folder has it: shown in 3D in place of the filled box
+      // (the box stays for picking, and as the outline in the 2D views).
+      const model = p.model ? this.models?.get(p.model) : null;
+      if (model) {
+        fill.visible = false;
+        edges.layers.disable(L3D);
+        const m = new THREE.Mesh(model.geometry, model.material);
+        m.layers.set(L3D);
+        m.position.set(...p.origin);
+        const d = Math.PI / 180;
+        // Quake: yaw about Z, then pitch (negated for models) about Y, then roll about X.
+        m.rotation.set(p.angles[2] * d, -p.angles[0] * d, p.angles[1] * d, "ZYX");
+        m.raycast = () => undefined;
+        m.userData["entityId"] = p.entityId;
+        groupFor(p.layerId).add(m);
+        if (!this.materials.includes(model.material)) this.materials.push(model.material);
+      }
     }
 
     // Red markers over broken brushes, visible through geometry.

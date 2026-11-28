@@ -93,3 +93,4 @@ export {
   withAttributes,
   type FaceAttributes,
 } from "./uv";
+export { entityAngles, modelAttribute, parseMdl, resolveModel, type AliasModel, type ModelRef } from "./models";

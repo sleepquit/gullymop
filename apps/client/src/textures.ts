@@ -121,6 +121,11 @@ export class TextureLibrary {
   private wadIndex = new Map<string, { buf: ArrayBuffer; tex: WadTexture }>();
   private palette: Uint8Array | null = null;
 
+  /** The game palette (gfx/palette.lmp), or a gray ramp when the folder has none. */
+  quakePalette(): Uint8Array {
+    return this.palette ?? grayPalette();
+  }
+
   /**
    * Indexes the textures of every WAD among the files (Quake WAD2 and
    * Half-Life WAD3). Loose image files with the same name win.

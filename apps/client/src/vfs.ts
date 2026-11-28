@@ -68,6 +68,12 @@ export class VirtualFs {
       .sort((a, b) => a.length - b.length || a.localeCompare(b));
   }
 
+  async readBuffer(path: string): Promise<ArrayBuffer> {
+    const entry = this.files.get(normalizePath(path).toLowerCase());
+    if (!entry) throw new Error(`File not found: ${path}`);
+    return entry.file.arrayBuffer();
+  }
+
   async readText(path: string): Promise<string> {
     const entry = this.files.get(normalizePath(path).toLowerCase());
     if (!entry) throw new Error(`File not found: ${path}`);
