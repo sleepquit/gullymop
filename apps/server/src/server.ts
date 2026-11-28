@@ -321,7 +321,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     if (method === "GET" && path === "/api/admin/rooms") {
       return sendJson(res, 200, { rooms: manager.list({ includeUnlisted: true }) });
     }
-    const m = /^\/api\/admin\/rooms\/([A-Za-z0-9]+)(?:\/(pin))?$/.exec(path);
+    const m = /^\/api\/admin\/rooms\/([A-Za-z0-9]+)(?:\/(pin|feature))?$/.exec(path);
     if (m) {
       const room = manager.get(m[1]!);
       if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
@@ -330,6 +330,12 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         if (typeof body["pinned"] !== "boolean") throw new RoomError(400, "Say whether to pin the room.");
         manager.setPinned(room, body["pinned"]);
         return sendJson(res, 200, { room: manager.summary(room) });
+      }
+      if (method === "POST" && m[2] === "feature") {
+        const body = await readJson(req, 1024);
+        if (typeof body["featured"] !== "boolean") throw new RoomError(400, "Say whether to feature the map.");
+        manager.setFeatured(room, body["featured"]);
+        return sendJson(res, 200, { map: manager.publicSummary(room) });
       }
       if (method === "DELETE" && !m[2]) {
         manager.delete(room.meta.id);

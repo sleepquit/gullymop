@@ -1137,6 +1137,10 @@ select.field {
   box-shadow: var(--sunken-thin);
 }
 
+.badge-pill.featured {
+  background: var(--accent);
+}
+
 .badge-pill.warn {
   background: #f6d7a7;
   color: #5a3a00;

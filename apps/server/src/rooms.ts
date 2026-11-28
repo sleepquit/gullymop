@@ -176,7 +176,7 @@ export interface RoomSummary {
   /** Persisted by an admin: never expires. */
   pinned: boolean;
   /** Present when the map is listed in public maps. */
-  publicMap: { license: string; author: string } | null;
+  publicMap: { license: string; author: string; featured: boolean } | null;
   /** The map reached the size limit: nobody can edit. */
   full: boolean;
   /** Someone changed the map since anyone last downloaded it. */
@@ -323,6 +323,8 @@ export interface PublicInfo {
   publishedAt: number;
   /** Picture of the map (an uploaded file's hash), shown in Public maps. */
   thumb?: string;
+  /** Chosen by an admin: listed first, with a badge. */
+  featured?: boolean;
 }
 
 export interface PublicMapSummary {
@@ -342,6 +344,7 @@ export interface PublicMapSummary {
   pinned: boolean;
   publishedAt: number;
   thumb: string | null;
+  featured: boolean;
 }
 
 export function cleanName(raw: unknown, fallback: string, max = 60): string {
@@ -602,7 +605,7 @@ export class RoomManager {
       pinned: meta.pinned,
       full: meta.full === true,
       undownloaded: (meta.editedAt ?? 0) > (meta.downloadedAt ?? 0),
-      publicMap: meta.publicMap ? { license: meta.publicMap.license, author: meta.publicMap.author } : null,
+      publicMap: meta.publicMap ? { license: meta.publicMap.license, author: meta.publicMap.author, featured: meta.publicMap.featured === true } : null,
       expiresAt: meta.pinned ? null : meta.lastActivity + this.config.idleDays * 86_400_000,
     };
   }
@@ -804,7 +807,13 @@ export class RoomManager {
   setPublic(room: Room, info: { license: string; author: string } | null): void {
     if (info) {
       const old = room.meta.publicMap;
-      room.meta.publicMap = { license: info.license, author: info.author, publishedAt: old?.publishedAt ?? Date.now(), ...(old?.thumb ? { thumb: old.thumb } : {}) };
+      room.meta.publicMap = {
+        license: info.license,
+        author: info.author,
+        publishedAt: old?.publishedAt ?? Date.now(),
+        ...(old?.thumb ? { thumb: old.thumb } : {}),
+        ...(old?.featured ? { featured: true } : {}),
+      };
     } else {
       delete room.meta.publicMap;
     }
@@ -832,14 +841,23 @@ export class RoomManager {
       pinned: room.meta.pinned,
       publishedAt: pub.publishedAt,
       thumb: pub.thumb ?? null,
+      featured: pub.featured === true,
     };
+  }
+
+  /** Admin: feature a public map (listed first) or stop featuring it. */
+  setFeatured(room: Room, featured: boolean): void {
+    if (!room.meta.publicMap) throw new RoomError(409, "Only public maps can be featured.");
+    if (featured) room.meta.publicMap.featured = true;
+    else delete room.meta.publicMap.featured;
+    this.saveNow(room);
   }
 
   listPublic(): PublicMapSummary[] {
     return [...this.rooms.values()]
       .map((r) => this.publicSummary(r))
       .filter((p): p is PublicMapSummary => p !== null)
-      .sort((a, b) => b.lastActivity - a.lastActivity);
+      .sort((a, b) => Number(b.featured) - Number(a.featured) || b.lastActivity - a.lastActivity);
   }
 
   /** Sets the public map's picture (the room must be public). */

@@ -9,6 +9,7 @@ import {
   adminLogin,
   adminLogout,
   adminMe,
+  adminFeature,
   adminPin,
   adminRooms,
   setPublicMap,
@@ -167,7 +168,16 @@ export function mountAdmin(): void {
           }
           await load();
         });
-        publicCell.append(" ", unpublish);
+        const feature = el("input", { type: "checkbox", checked: room.publicMap.featured === true, title: "Featured: listed first in Public maps" });
+        feature.addEventListener("change", async () => {
+          try {
+            await adminFeature(room.id, feature.checked);
+          } catch (e) {
+            status.textContent = errorText(e);
+          }
+          await load();
+        });
+        publicCell.append(" ", unpublish, " ", el("label", { class: "sub" }, feature, " featured"));
       }
       return el(
         "tr",

@@ -42,7 +42,7 @@ a checkpoint timeline, a "not downloaded" warning on rooms that expire soon.
 
 ## Public maps
 
-- Nothing open; ideas: tags, a featured list chosen by admins.
+Done: admins can feature public maps (listed first, with a badge). Idea: tags.
 
 ## Performance
 

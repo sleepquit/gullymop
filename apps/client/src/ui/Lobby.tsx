@@ -199,6 +199,7 @@ function PublicCard(props: { map: PublicMapSummary }): JSX.Element {
       {m.thumb ? <img class="map-thumb" src={`/api/public/${m.id}/thumbnail/${m.thumb}`} alt={`Picture of ${m.name}`} loading="lazy" /> : null}
       <div class="top">
         <span class="title">{m.name}</span>
+        {m.featured ? <span class="badge-pill featured" title="Chosen by the people running this server">featured</span> : null}
         <span class="badge-pill">{license?.label ?? m.license}</span>
       </div>
       <span class="meta">{meta.join(" · ")}</span>

@@ -301,7 +301,8 @@ sorted by activity, newest, name or size; an open public map refreshes every
 
 ### Admin
 
-Admins can persist rooms (so they never expire), unlist public maps and delete
+Admins can persist rooms (so they never expire), feature or unlist public maps
+(featured maps are listed first) and delete
 any room. Accounts are created on the server, not through the website:
 
 ```sh

@@ -1247,6 +1247,33 @@ describe("public maps", () => {
     expect((await api("GET", "/api/public")).body.maps.map((m: any) => m.name)).toEqual(["Stays"]);
   });
 
+  it("lists maps an admin features first", async () => {
+    const { AdminStore } = await import("../src/admins");
+    new AdminStore(dir).set("alice", "correct horse battery");
+    const login = await fetch(url("/api/admin/login"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...H },
+      body: JSON.stringify({ username: "alice", password: "correct horse battery" }),
+    });
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const a = await createRoom({ name: "Older" });
+    await publish(a.room.id, a.ownerKey, { enabled: true, license: "cc0" });
+    const b = await createRoom({ name: "Newer" });
+    await publish(b.room.id, b.ownerKey, { enabled: true, license: "cc0" });
+    server.manager.get(a.room.id)!.meta.lastActivity -= 60_000;
+    expect((await api("GET", "/api/public")).body.maps.map((m: any) => m.name)).toEqual(["Newer", "Older"]);
+    const feature = (featured: boolean, headers: Record<string, string>) => api("POST", `/api/admin/rooms/${a.room.id}/feature`, { featured }, headers);
+    expect((await feature(true, H)).status).toBe(401);
+    expect((await feature(true, { Cookie: cookie, ...H })).body.map.featured).toBe(true);
+    const listed = (await api("GET", "/api/public")).body.maps;
+    expect(listed.map((m: any) => [m.name, m.featured])).toEqual([["Older", true], ["Newer", false]]);
+    // Re-publishing (changing the license) keeps the feature.
+    await publish(a.room.id, a.ownerKey, { enabled: true, license: "cc-by" });
+    expect((await api("GET", "/api/public")).body.maps[0].featured).toBe(true);
+    const c = await createRoom({ name: "Private" });
+    expect((await api("POST", `/api/admin/rooms/${c.room.id}/feature`, { featured: true }, { Cookie: cookie, ...H })).status).toBe(409);
+  });
+
   it("lets a signed-in admin unpublish any map, but not publish with a plain request", async () => {
     const { AdminStore } = await import("../src/admins");
     new AdminStore(dir).set("alice", "correct horse battery");

@@ -13,7 +13,7 @@ export interface RoomSummary {
   lastActivity: number;
   expiresAt: number | null;
   pinned: boolean;
-  publicMap: { license: string; author: string } | null;
+  publicMap: { license: string; author: string; featured?: boolean } | null;
   /** The map reached the size limit: nobody can edit. */
   full?: boolean;
   /** Someone changed the map since anyone last downloaded it. */
@@ -153,6 +153,8 @@ export const adminLogout = (): Promise<{ ok: boolean }> => call("POST", "/api/ad
 export const adminRooms = (): Promise<{ rooms: RoomSummary[] }> => call("GET", "/api/admin/rooms", undefined, ADMIN);
 export const adminPin = (roomId: string, pinned: boolean): Promise<{ room: RoomSummary }> =>
   call("POST", `/api/admin/rooms/${roomId}/pin`, { pinned }, ADMIN);
+export const adminFeature = (roomId: string, featured: boolean): Promise<{ map: PublicMapSummary }> =>
+  call("POST", `/api/admin/rooms/${roomId}/feature`, { featured }, ADMIN);
 export const adminDeleteRoom = (roomId: string): Promise<{ deleted: boolean }> =>
   call("DELETE", `/api/admin/rooms/${roomId}`, undefined, ADMIN);
 
@@ -176,6 +178,8 @@ export interface PublicMapSummary {
   publishedAt: number;
   /** Hash of the map's picture, if it has one. */
   thumb: string | null;
+  /** Chosen by an admin: listed first. */
+  featured?: boolean;
 }
 
 export const setPublicThumbnail = (roomId: string, ownerKey: string | undefined, picture: Blob): Promise<{ room: RoomSummary }> =>
