@@ -1155,7 +1155,7 @@ describe("public maps", () => {
     expect((await publish(room.id, ownerKey, { license: "cc-by" })).status).toBe(400);
     const done = await publish(room.id, ownerKey, ok);
     expect(done.status).toBe(200);
-    expect(done.body.room.publicMap).toEqual({ license: "cc-by", author: "Casey" });
+    expect(done.body.room.publicMap).toEqual({ license: "cc-by", author: "Casey", featured: false });
   });
 
   it("lists published maps with counts, and hides the room again when unpublished", async () => {
