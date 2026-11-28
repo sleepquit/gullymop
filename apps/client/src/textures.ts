@@ -93,9 +93,21 @@ async function loadImage(file: File): Promise<LoadedTexture> {
   }
 }
 
+/** An image uploaded to the room. */
+export interface RemoteTexture {
+  hash: string;
+  ext: string;
+}
+
+const normalizeName = (name: string): string => name.replace(/\\/g, "/").toLowerCase();
+
 export class TextureLibrary {
   private index = new Map<string, File>();
   private cache = new Map<string, LoadedTexture>();
+  /** Which room upload (by hash) each cached texture came from; "" for local files and placeholders. */
+  private source = new Map<string, string>();
+  private remote = new Map<string, RemoteTexture>();
+  private fetchRemote: ((hash: string) => Promise<Blob>) | undefined;
   /** When false, every texture is shown as a placeholder. */
   useRealTextures = true;
 
@@ -119,8 +131,42 @@ export class TextureLibrary {
   }
 
   private lookup(name: string): File | undefined {
-    const key = name.replace(/\\/g, "/").toLowerCase();
+    const key = normalizeName(name);
     return this.index.get(key) ?? this.index.get(key.replace(/^textures\//, ""));
+  }
+
+  /** A file from the user's own folder that matches this texture name, if any. */
+  localFileFor(name: string): File | undefined {
+    return this.lookup(name);
+  }
+
+  /**
+   * Sets the room's uploaded textures. They take priority over the user's own
+   * files, so a replacement uploaded by anyone shows up for everyone. Returns
+   * the names whose image changed, so the caller can rebuild the view.
+   */
+  setRemote(entries: Map<string, RemoteTexture>, fetchBlob: (hash: string) => Promise<Blob>): void {
+    this.remote = new Map([...entries].map(([name, e]) => [normalizeName(name), e]));
+    this.fetchRemote = fetchBlob;
+  }
+
+  clearRemote(): void {
+    this.remote.clear();
+    this.fetchRemote = undefined;
+  }
+
+  private remoteFor(name: string): RemoteTexture | undefined {
+    const key = normalizeName(name);
+    return this.remote.get(key) ?? this.remote.get(key.replace(/^textures\//, ""));
+  }
+
+  hasRemote(name: string): boolean {
+    return this.remoteFor(name) !== undefined;
+  }
+
+  /** Uploaded textures available, for display. */
+  get remoteCount(): number {
+    return this.remote.size;
   }
 
   /** Loads (or generates) every named texture. Call before building a scene. */
@@ -129,11 +175,31 @@ export class TextureLibrary {
     const missing: string[] = [];
     await Promise.all(
       names.map(async (name) => {
-        if (this.cache.has(name)) return;
+        const remote = this.useRealTextures ? this.remoteFor(name) : undefined;
+        const wanted = remote?.hash ?? "";
+        const cached = this.cache.get(name);
+        if (cached && this.source.get(name) === wanted) return;
+        if (cached) {
+          cached.texture.dispose();
+          this.cache.delete(name);
+        }
+
+        if (remote && this.fetchRemote) {
+          try {
+            const blob = await this.fetchRemote(remote.hash);
+            this.cache.set(name, await loadImage(new File([blob], `${name}.${remote.ext}`)));
+            this.source.set(name, wanted);
+            found++;
+            return;
+          } catch {
+            // fall through to a local file or a placeholder
+          }
+        }
         const file = this.useRealTextures ? this.lookup(name) : undefined;
         if (file) {
           try {
             this.cache.set(name, await loadImage(file));
+            this.source.set(name, remote ? wanted : "");
             found++;
             return;
           } catch {
@@ -142,6 +208,7 @@ export class TextureLibrary {
         }
         if (this.useRealTextures) missing.push(name);
         this.cache.set(name, makePlaceholder(name));
+        this.source.set(name, remote ? wanted : "");
       }),
     );
     return { found, missing };
@@ -169,5 +236,6 @@ export class TextureLibrary {
   private disposeAll(): void {
     for (const t of this.cache.values()) t.texture.dispose();
     this.cache.clear();
+    this.source.clear();
   }
 }

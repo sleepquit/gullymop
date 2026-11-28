@@ -557,6 +557,8 @@ export class MapViewer {
       while (delta < -Math.PI) delta += Math.PI * 2;
       g.yaw += delta * k;
       g.group.rotation.z = g.yaw;
+      // Hide a ghost that is right on top of our own camera, so we are not inside it.
+      g.group.visible = g.group.position.distanceTo(this.camera.position) > GHOST_HEIGHT + 24;
     }
   }
 

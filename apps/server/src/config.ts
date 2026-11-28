@@ -21,6 +21,12 @@ export interface ServerConfig {
   trustProxy: boolean;
   /** Rooms created per IP per hour. */
   createsPerHour: number;
+  /** Largest single texture upload. */
+  maxTextureBytes: number;
+  /** Most textures one room may hold. */
+  maxRoomTextures: number;
+  /** Most total texture bytes one room may hold. */
+  maxRoomTextureBytes: number;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -53,6 +59,9 @@ export function loadConfig(
     clientDist: env["GULLYMOP_CLIENT_DIST"] ?? (existsSync(defaultDist) ? defaultDist : undefined),
     trustProxy: env["GULLYMOP_TRUST_PROXY"] === "1",
     createsPerHour: Number(env["GULLYMOP_CREATES_PER_HOUR"] ?? 20),
+    maxTextureBytes: Number(env["GULLYMOP_MAX_TEXTURE_BYTES"] ?? 4 * 1024 * 1024),
+    maxRoomTextures: Number(env["GULLYMOP_MAX_ROOM_TEXTURES"] ?? 500),
+    maxRoomTextureBytes: Number(env["GULLYMOP_MAX_ROOM_TEXTURE_BYTES"] ?? 64 * 1024 * 1024),
     ...overrides,
   };
   return config;

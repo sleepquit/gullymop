@@ -24,3 +24,11 @@ export {
   type OpOptions,
 } from "./ops";
 export { createStarterMap } from "./starter";
+export {
+  TEXTURE_ORIGIN,
+  observeTextures,
+  removeTextureEntry,
+  setTextureEntry,
+  textureManifest,
+  type TextureEntry,
+} from "./textures";

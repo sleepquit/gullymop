@@ -1,12 +1,12 @@
-import { randomUUID } from "node:crypto";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
 import type { WebSocket } from "ws";
-import { INIT_ORIGIN, createStarterMap, initDocFromMap, toMapDoc } from "@gullymop/doc";
+import { INIT_ORIGIN, createStarterMap, initDocFromMap, textureManifest, toMapDoc } from "@gullymop/doc";
 import { parseMap } from "@gullymop/mapcore";
+import { BlobStore } from "./blobs";
 import type { ServerConfig } from "./config";
 import { hashPassword, hashToken, newToken, verifyPassword, type Role } from "./security";
 
@@ -129,10 +129,12 @@ export function cleanName(raw: unknown, fallback: string, max = 60): string {
 export class RoomManager {
   private rooms = new Map<string, Room>();
   private saveTimers = new Map<string, NodeJS.Timeout>();
+  readonly blobs: BlobStore;
   private sweeper: NodeJS.Timeout | undefined;
 
   constructor(private config: ServerConfig) {
     mkdirSync(this.roomsDir, { recursive: true });
+    this.blobs = new BlobStore(join(config.dataDir, "blobs"));
     this.loadAll();
     this.sweeper = setInterval(() => this.sweepExpired(), 10 * 60 * 1000);
     this.sweeper.unref();
@@ -297,7 +299,22 @@ export class RoomManager {
         removed.push(room.meta.id);
       }
     }
+    this.collectBlobs(now);
     return removed;
+  }
+
+  /** Every texture file some room still points at. */
+  referencedHashes(): Set<string> {
+    const hashes = new Set<string>();
+    for (const room of this.rooms.values()) {
+      for (const entry of textureManifest(room.doc).values()) hashes.add(entry.hash);
+    }
+    return hashes;
+  }
+
+  /** Deletes uploaded files no room uses any more (and that are at least an hour old). */
+  collectBlobs(now = Date.now(), minAgeMs = 3_600_000): number {
+    return this.blobs.collect(this.referencedHashes(), minAgeMs, now);
   }
 
   touch(room: Room): void {

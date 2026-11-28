@@ -80,6 +80,20 @@
               <button id="copy-link">Copy link</button>
               <button id="leave">Leave</button>
             </div>
+            <details id="tex-panel" open>
+              <summary>Room textures <span id="tex-count" class="count"></span></summary>
+              <div class="buttons">
+                <button id="tex-upload">Upload…</button>
+                <button id="tex-share" title="Upload the textures this map uses from your own folder">Share mine</button>
+              </div>
+              <input id="tex-input" type="file" accept="image/png,image/jpeg,image/webp,.tga" multiple hidden />
+              <input id="tex-replace-input" type="file" accept="image/png,image/jpeg,image/webp,.tga" hidden />
+              <ul id="tex-list" class="list"></ul>
+              <p class="hint">
+                Textures from your own folder stay on your computer; upload them to share. Uploading
+                a file with the same name replaces that texture for everyone.
+              </p>
+            </details>
             <div id="chat">
               <ul id="chat-log"></ul>
               <form id="chat-form">

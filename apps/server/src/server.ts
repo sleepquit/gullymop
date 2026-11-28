@@ -1,8 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
 import { WebSocketServer } from "ws";
+import { setTextureEntry, textureManifest } from "@gullymop/doc";
+import { CONTENT_TYPES, sniffImage, validTextureName, type ImageExt } from "./blobs";
 import type { ServerConfig } from "./config";
 import { RoomError, RoomManager, cleanName } from "./rooms";
 import { RateLimiter, signTicket, verifyTicket, type Role } from "./security";
@@ -58,6 +61,19 @@ async function readJson(req: IncomingMessage, limit: number): Promise<Record<str
   }
 }
 
+async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > limit) throw new RoomError(413, "That file is too large.");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new RoomError(413, "That file is too large.");
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
 function serveStatic(config: ServerConfig, req: IncomingMessage, res: ServerResponse): boolean {
   const dist = config.clientDist;
   if (!dist || !existsSync(dist) || (req.method !== "GET" && req.method !== "HEAD")) return false;
@@ -79,10 +95,13 @@ function serveStatic(config: ServerConfig, req: IncomingMessage, res: ServerResp
   return true;
 }
 
+const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+
 export async function startServer(config: ServerConfig): Promise<RunningServer> {
   const manager = new RoomManager(config);
   const createLimiter = new RateLimiter(config.createsPerHour, 3_600_000);
   const joinLimiter = new RateLimiter(30, 60_000);
+  const uploadLimiter = new RateLimiter(40, 60_000);
 
   const clientIp = (req: IncomingMessage): string => {
     if (config.trustProxy) {
@@ -92,6 +111,73 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     }
     return req.socket.remoteAddress ?? "unknown";
   };
+
+  /** Checks the join ticket in `Authorization: Bearer ...` belongs to this room. */
+  function ticketFor(req: IncomingMessage, roomId: string) {
+    const header = req.headers["authorization"];
+    const token = typeof header === "string" && header.startsWith("Bearer ") ? header.slice(7) : "";
+    const ticket = verifyTicket(token, config.secret);
+    if (!ticket || ticket.roomId !== roomId) throw new RoomError(401, "Join the room first.");
+    return ticket;
+  }
+
+  async function handleTextures(
+    req: IncomingMessage,
+    res: ServerResponse,
+    roomId: string,
+    hash: string | undefined,
+  ): Promise<void> {
+    const method = req.method ?? "GET";
+    const room = manager.get(roomId);
+    if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
+    const ticket = ticketFor(req, roomId);
+
+    if (method === "GET" && hash) {
+      const entry = [...textureManifest(room.doc).values()].find((e) => e.hash === hash);
+      const data = entry ? manager.blobs.read(hash, entry.ext) : null;
+      if (!entry || !data) throw new RoomError(404, "No such texture.");
+      res.writeHead(200, {
+        "Content-Type": CONTENT_TYPES[entry.ext as ImageExt] ?? "application/octet-stream",
+        "Content-Length": data.length,
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'",
+      });
+      res.end(data);
+      return;
+    }
+
+    if (method === "POST" && !hash) {
+      if (ticket.role !== "editor") throw new RoomError(403, "Spectators cannot upload textures.");
+      if (!uploadLimiter.take(`${ticket.clientId}`)) throw new RoomError(429, "Uploading too fast. Wait a moment.");
+      const query = new URL(req.url ?? "/", "http://localhost").searchParams;
+      const name = query.get("name");
+      if (!validTextureName(name)) {
+        throw new RoomError(400, "Texture names may use letters, digits and _ - . / only (up to 128 characters).");
+      }
+      const body = await readBody(req, config.maxTextureBytes);
+      const ext = sniffImage(body, query.get("ext") === "tga");
+      if (!ext) throw new RoomError(415, "Only PNG, JPEG, WebP and TGA images can be uploaded.");
+
+      const manifest = textureManifest(room.doc);
+      const kept = [...manifest].filter(([n]) => n !== name).map(([, e]) => e);
+      if (manifest.size - (manifest.has(name) ? 1 : 0) >= config.maxRoomTextures) {
+        throw new RoomError(413, `This room already has ${config.maxRoomTextures} textures.`);
+      }
+      const distinct = new Map(kept.map((e) => [e.hash, e.bytes]));
+      const total = [...distinct.values()].reduce((a, b) => a + b, 0) + (distinct.has(sha(body)) ? 0 : body.length);
+      if (total > config.maxRoomTextureBytes) {
+        throw new RoomError(413, "This room has used up its texture space.");
+      }
+
+      const newHash = manager.blobs.put(body, ext);
+      const entry = { hash: newHash, ext, bytes: body.length, by: ticket.name, at: Date.now() };
+      setTextureEntry(room.doc, name, entry);
+      return sendJson(res, 200, { name, ...entry });
+    }
+
+    throw new RoomError(404, "Not found.");
+  }
 
   async function handleApi(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const method = req.method ?? "GET";
@@ -118,6 +204,9 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       });
       return sendJson(res, 201, { room: manager.summary(room), ownerKey });
     }
+
+    const tex = /^\/api\/rooms\/([A-Za-z0-9]+)\/textures(?:\/([0-9a-f]{64}))?$/.exec(path);
+    if (tex) return handleTextures(req, res, tex[1]!, tex[2]);
 
     const m = /^\/api\/rooms\/([A-Za-z0-9]+)(?:\/(join))?$/.exec(path);
     if (m) {

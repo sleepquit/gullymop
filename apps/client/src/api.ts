@@ -58,3 +58,33 @@ export const joinRoom = (
 
 export const deleteRoom = (roomId: string, ownerKey: string): Promise<{ deleted: boolean }> =>
   call("DELETE", `/api/rooms/${roomId}`, undefined, { "x-owner-key": ownerKey });
+
+export interface UploadedTexture {
+  name: string;
+  hash: string;
+  ext: string;
+  bytes: number;
+}
+
+export async function uploadTexture(
+  roomId: string,
+  ticket: string,
+  name: string,
+  file: Blob,
+  ext: string,
+): Promise<UploadedTexture> {
+  const res = await fetch(`/api/rooms/${roomId}/textures?name=${encodeURIComponent(name)}${ext === "tga" ? "&ext=tga" : ""}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${ticket}` },
+    body: file,
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new ApiError(res.status, typeof data["error"] === "string" ? data["error"] : `HTTP ${res.status}`);
+  return data as unknown as UploadedTexture;
+}
+
+export async function fetchTexture(roomId: string, ticket: string, hash: string): Promise<Blob> {
+  const res = await fetch(`/api/rooms/${roomId}/textures/${hash}`, { headers: { Authorization: `Bearer ${ticket}` } });
+  if (!res.ok) throw new ApiError(res.status, `Could not load texture (${res.status})`);
+  return res.blob();
+}

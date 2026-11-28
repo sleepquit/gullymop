@@ -78,7 +78,7 @@ adds), drag moves the selection on the grid (Alt drags vertically), arrow keys m
 Page Up/Down moves vertically, Delete removes, Ctrl+Z undoes only your own
 edits. Collaborators appear as ghosts with name labels, and their selections
 are outlined in their color. **Download .map** exports the current map.
-The room panel has a chat (last 200 messages are kept with the room). Rooms expire after 7 idle days (`GULLYMOP_IDLE_DAYS`); server data lives in
+**Room textures:** *Upload…* adds PNG, JPEG, WebP or TGA images to the room (up to 4 MB each, 500 per room, 64 MB total; the file name becomes the texture name). *Apply* puts one on the selected brushes. Uploading under an existing name, or *Replace*, swaps it for everyone at once. *Share mine* uploads the textures your map uses from your own folder. Uploads are stored once per unique file and deleted when no room uses them. The room panel has a chat (last 200 messages are kept with the room). Rooms expire after 7 idle days (`GULLYMOP_IDLE_DAYS`); server data lives in
 `data/` (`GULLYMOP_DATA_DIR`).
 
 ### Check your own maps

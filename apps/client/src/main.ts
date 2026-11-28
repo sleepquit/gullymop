@@ -6,6 +6,7 @@ import {
   moveBrushes,
   moveEntities,
   setProperty,
+  setTexture,
 } from "@gullymop/doc";
 import {
   createBoxBrush,
@@ -601,6 +602,7 @@ function renderRoomStatus(): void {
   for (const id of ["add-box", "undo", "redo", "delete-sel"]) {
     ($(id) as HTMLButtonElement).disabled = !canEdit();
   }
+  renderTextureList();
 }
 
 async function joinRoomById(id: string, password: string | undefined, spectate = false): Promise<void> {
@@ -617,6 +619,9 @@ async function joinRoomById(id: string, password: string | undefined, spectate =
     joined.onState = renderRoomStatus;
     $("chat-log").replaceChildren();
     joined.onChat = appendChat;
+    joined.onTextures = syncRemoteTextures;
+    textures.reset();
+    syncRemoteTextures();
     viewer.onCameraChange = (pos, dir) => session?.setCamera(pos, dir);
     history.replaceState(null, "", `#room=${id}`);
     renderRoomStatus();
@@ -634,6 +639,8 @@ function leaveRoom(): void {
   if (!session) return;
   session.leave();
   session = undefined;
+  textures.clearRemote();
+  textures.reset();
   viewer.onCameraChange = undefined;
   viewer.setGhosts([]);
   for (const key of ["self", ...peerHighlightKeys]) viewer.setHighlight(key, null, 0);
@@ -937,6 +944,142 @@ window.addEventListener("keydown", (e) => {
   });
 }
 
+
+// ---- room textures ---------------------------------------------------------------
+
+const UPLOAD_EXT = /\.(png|jpe?g|webp|tga)$/i;
+
+function notify(level: Level, text: string): void {
+  mapMessages = [{ level, text }];
+  render();
+}
+
+function textureNameFor(file: File): string {
+  return file.name
+    .replace(UPLOAD_EXT, "")
+    .replace(/[^A-Za-z0-9_\-./]+/g, "_")
+    .replace(/^[._/]+|[/]+$/g, "")
+    .slice(0, 128);
+}
+
+function extFor(file: { name: string }): string {
+  const ext = /\.([A-Za-z0-9]+)$/.exec(file.name)?.[1]?.toLowerCase() ?? "";
+  return ext === "jpeg" ? "jpg" : ext;
+}
+
+/** Uploads images to the room. `name` forces the texture name (used for Replace). */
+async function uploadTextures(files: Array<{ file: File; name?: string }>): Promise<void> {
+  if (!session || !canEdit() || files.length === 0) return;
+  const problems: string[] = [];
+  let done = 0;
+  for (const { file, name } of files) {
+    const target = name ?? textureNameFor(file);
+    if (!UPLOAD_EXT.test(file.name)) {
+      problems.push(`${file.name}: not a PNG, JPEG, WebP or TGA image`);
+      continue;
+    }
+    if (!target) {
+      problems.push(`${file.name}: could not make a texture name from this file name`);
+      continue;
+    }
+    try {
+      await session.upload(target, file, extFor(file));
+      done++;
+    } catch (e) {
+      problems.push(`${file.name}: ${e instanceof ApiError ? e.message : errorText(e)}`);
+    }
+  }
+  if (problems.length > 0) notify("warn", `${done} uploaded. ${problems.join(" · ")}`);
+  else notify("info", `Uploaded ${done} texture${done === 1 ? "" : "s"}.`);
+}
+
+function syncRemoteTextures(): void {
+  if (!session) return;
+  const entries = new Map<string, { hash: string; ext: string }>();
+  for (const [name, e] of session.textureEntries()) entries.set(name, { hash: e.hash, ext: e.ext });
+  textures.setRemote(entries, session.fetchTextureBlob);
+  renderTextureList();
+  queueRebuild();
+}
+
+function renderTextureList(): void {
+  const list = $("tex-list");
+  const entries = session ? [...session.textureEntries()].sort((a, b) => a[0].localeCompare(b[0])) : [];
+  $("tex-count").textContent = entries.length > 0 ? `(${entries.length})` : "";
+  const editable = canEdit();
+  ($("tex-upload") as HTMLButtonElement).disabled = !editable;
+  ($("tex-share") as HTMLButtonElement).disabled = !editable;
+  if (entries.length === 0) {
+    list.replaceChildren(li("empty", "No uploaded textures yet"));
+    return;
+  }
+  list.replaceChildren(
+    ...entries.map(([name, e]) => {
+      const apply = Object.assign(document.createElement("button"), { textContent: "Apply", className: "small" });
+      apply.title = "Put this texture on every face of the selected brushes";
+      apply.disabled = !editable;
+      apply.addEventListener("click", () => applyTexture(name));
+      const replace = Object.assign(document.createElement("button"), { textContent: "Replace", className: "small" });
+      replace.title = "Upload a new image for this texture";
+      replace.disabled = !editable;
+      replace.addEventListener("click", () => {
+        replaceTarget = name;
+        $<HTMLInputElement>("tex-replace-input").click();
+      });
+      const item = li("", span("name", name), " ", span("sub", `${e.bytes < 1024 ? `${e.bytes} B` : `${Math.round(e.bytes / 1024)} KB`} · ${e.by}`), " ", apply, replace);
+      item.title = name;
+      return item;
+    }),
+  );
+}
+
+function applyTexture(name: string): void {
+  if (!session || !canEdit() || !currentDoc) return;
+  const ids = new Set(selection.brushes);
+  for (const e of currentDoc.entities) {
+    if (!selection.entities.has(e.id)) continue;
+    for (const p of e.primitives) if (p.kind === "brush") ids.add(p.id);
+  }
+  if (ids.size === 0) {
+    notify("info", "Select a brush first, then press Apply.");
+    return;
+  }
+  session.undo.stopCapturing();
+  for (const id of ids) setTexture(session.doc, id, name);
+  session.undo.stopCapturing();
+}
+
+let replaceTarget: string | undefined;
+
+$("tex-upload").addEventListener("click", () => $<HTMLInputElement>("tex-input").click());
+$<HTMLInputElement>("tex-input").addEventListener("change", (e) => {
+  const input = e.target as HTMLInputElement;
+  const files = [...(input.files ?? [])].map((file) => ({ file }));
+  input.value = "";
+  void uploadTextures(files);
+});
+$<HTMLInputElement>("tex-replace-input").addEventListener("change", (e) => {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  const name = replaceTarget;
+  input.value = "";
+  if (file && name) void uploadTextures([{ file, name }]);
+});
+$("tex-share").addEventListener("click", () => {
+  if (!session || !currentDoc) return;
+  const files: Array<{ file: File; name: string }> = [];
+  for (const name of collectTextureNames(currentDoc)) {
+    if (textures.hasRemote(name)) continue;
+    const file = textures.localFileFor(name);
+    if (file) files.push({ file, name });
+  }
+  if (files.length === 0) {
+    notify("info", "Nothing to share: every texture this map uses is already in the room, or not found in your folder.");
+    return;
+  }
+  void uploadTextures(files);
+});
+
 // ---- property inspector ---------------------------------------------------------
 
 function renderInspector(): void {
@@ -983,7 +1126,7 @@ void (async () => {
 
 // Hooks for automated checks and the browser console.
 Object.assign(window, {
-  __gullymop: { viewer, loadDemo, addEntries, getBuilt: () => built, getSession: () => session, getSelection: () => selection },
+  __gullymop: { viewer, loadDemo, addEntries, getBuilt: () => built, getSession: () => session, getSelection: () => selection, textures },
 });
 
 render();

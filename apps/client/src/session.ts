@@ -5,10 +5,13 @@ import { WebsocketProvider } from "y-websocket";
 import {
   createUndoManager,
   isInitialized,
+  observeTextures,
+  textureManifest,
   toMapDoc,
+  type TextureEntry,
 } from "@gullymop/doc";
 import type { MapDoc } from "@gullymop/mapcore";
-import { joinRoom, type RoomSummary } from "./api";
+import { fetchTexture, joinRoom, uploadTexture, type RoomSummary, type UploadedTexture } from "./api";
 
 /** What each person shares with everyone else through Yjs awareness. */
 export interface PresenceState {
@@ -72,6 +75,7 @@ export class Session {
   onPeers: (() => void) | undefined;
   onState: (() => void) | undefined;
   onChat: ((fresh: ChatMessage[]) => void) | undefined;
+  onTextures: (() => void) | undefined;
   chat: ChatMessage[] = [];
 
   private provider: WebsocketProvider;
@@ -79,7 +83,7 @@ export class Session {
 
   private constructor(
     readonly roomId: string,
-    ticket: string,
+    private ticket: string,
     role: "editor" | "spectator",
     room: RoomSummary,
     user: PresenceState["user"],
@@ -114,6 +118,7 @@ export class Session {
     };
     this.provider.awareness.on("change", () => this.onPeers?.());
     this.doc.on("update", () => this.onDoc?.());
+    observeTextures(this.doc, () => this.onTextures?.());
   }
 
   static async join(
@@ -170,6 +175,17 @@ export class Session {
       });
     }
     return out;
+  }
+
+  /** The room's shared textures, by name. */
+  textureEntries(): Map<string, TextureEntry> {
+    return textureManifest(this.doc);
+  }
+
+  fetchTextureBlob = (hash: string): Promise<Blob> => fetchTexture(this.roomId, this.ticket, hash);
+
+  upload(name: string, file: Blob, ext: string): Promise<UploadedTexture> {
+    return uploadTexture(this.roomId, this.ticket, name, file, ext);
   }
 
   /** Sends a chat line. Returns false if the connection is down. */

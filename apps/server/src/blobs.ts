@@ -1,0 +1,108 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * Content-addressed file store for uploaded textures. A file is named by the
+ * SHA-256 of its bytes, so the same image uploaded twice (by anyone, to any
+ * room) is stored once. Files are deleted when no room refers to them.
+ */
+
+export type ImageExt = "png" | "jpg" | "webp" | "tga";
+
+export const CONTENT_TYPES: Record<ImageExt, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  webp: "image/webp",
+  tga: "application/octet-stream",
+};
+
+const HASH = /^[0-9a-f]{64}$/;
+export const isHash = (s: string): boolean => HASH.test(s);
+
+/** Works out the image type from the file's own bytes (never from its name, except TGA which has no signature). */
+export function sniffImage(buf: Buffer, tgaHint: boolean): ImageExt | null {
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "png";
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
+  if (buf.length >= 12 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return "webp";
+  if (tgaHint && buf.length >= 18) {
+    const colorMapType = buf[1]!;
+    const imageType = buf[2]!;
+    const width = buf.readUInt16LE(12);
+    const height = buf.readUInt16LE(14);
+    const depth = buf[16]!;
+    if (
+      colorMapType <= 1 &&
+      [1, 2, 3, 9, 10, 11].includes(imageType) &&
+      width > 0 &&
+      height > 0 &&
+      [8, 15, 16, 24, 32].includes(depth)
+    ) {
+      return "tga";
+    }
+  }
+  return null;
+}
+
+/** Texture names as used on brush faces: letters, digits, `_ - . /`, no `..`. */
+export function validTextureName(name: unknown): name is string {
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    name.length <= 128 &&
+    /^[A-Za-z0-9_\-./]+$/.test(name) &&
+    !name.includes("..") &&
+    !name.includes("//") &&
+    !name.startsWith("/") &&
+    !name.endsWith("/") &&
+    !name.startsWith(".")
+  );
+}
+
+export class BlobStore {
+  constructor(private dir: string) {
+    mkdirSync(dir, { recursive: true });
+  }
+
+  private file(hash: string, ext: string): string {
+    return join(this.dir, `${hash}.${ext}`);
+  }
+
+  /** Stores the bytes (a no-op if already present) and returns their hash. */
+  put(buf: Buffer, ext: ImageExt): string {
+    const hash = createHash("sha256").update(buf).digest("hex");
+    const path = this.file(hash, ext);
+    if (!existsSync(path)) {
+      const tmp = `${path}.${process.pid}.tmp`;
+      writeFileSync(tmp, buf);
+      renameSync(tmp, path);
+    }
+    return hash;
+  }
+
+  has(hash: string, ext: string): boolean {
+    return isHash(hash) && existsSync(this.file(hash, ext));
+  }
+
+  read(hash: string, ext: string): Buffer | null {
+    return this.has(hash, ext) ? readFileSync(this.file(hash, ext)) : null;
+  }
+
+  /** Deletes files whose hash is not in `referenced`, unless they are younger than `minAgeMs`. */
+  collect(referenced: Set<string>, minAgeMs = 3_600_000, now = Date.now()): number {
+    let removed = 0;
+    for (const name of readdirSync(this.dir)) {
+      const hash = name.split(".")[0] ?? "";
+      const path = join(this.dir, name);
+      if (name.endsWith(".tmp")) {
+        if (now - statSync(path).mtimeMs > minAgeMs) rmSync(path, { force: true });
+        continue;
+      }
+      if (!isHash(hash) || referenced.has(hash)) continue;
+      if (now - statSync(path).mtimeMs < minAgeMs) continue;
+      rmSync(path, { force: true });
+      removed++;
+    }
+    return removed;
+  }
+}

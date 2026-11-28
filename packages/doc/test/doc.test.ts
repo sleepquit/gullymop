@@ -249,3 +249,34 @@ describe("per-user undo", () => {
     expect(LOCAL_ORIGIN).toBe("local");
   });
 });
+
+describe("texture manifest", () => {
+  const entry = { hash: "a".repeat(64), ext: "png", bytes: 10, by: "Ann", at: 1 };
+
+  it("syncs between documents, and a replacement wins everywhere", async () => {
+    const Y = await import("yjs");
+    const { setTextureEntry, textureManifest, observeTextures } = await import("../src/index");
+    const a = new Y.Doc();
+    const b = new Y.Doc();
+    a.on("update", (u: Uint8Array) => Y.applyUpdate(b, u));
+    b.on("update", (u: Uint8Array) => Y.applyUpdate(a, u));
+    let seen = 0;
+    observeTextures(b, () => seen++);
+
+    setTextureEntry(a, "signs/store", entry);
+    expect(textureManifest(b).get("signs/store")).toEqual(entry);
+    setTextureEntry(b, "signs/store", { ...entry, hash: "b".repeat(64), by: "Bo" });
+    expect(textureManifest(a).get("signs/store")?.hash).toBe("b".repeat(64));
+    expect(seen).toBe(2);
+  });
+
+  it("does not leak into the map document", async () => {
+    const Y = await import("yjs");
+    const { setTextureEntry, toMapDoc, initDocFromMap, createStarterMap } = await import("../src/index");
+    const doc = new Y.Doc();
+    initDocFromMap(doc, createStarterMap());
+    const before = toMapDoc(doc);
+    setTextureEntry(doc, "x", entry);
+    expect(toMapDoc(doc)).toEqual(before);
+  });
+});

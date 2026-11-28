@@ -371,3 +371,138 @@ describe("chat", () => {
     again.ws.close();
   });
 });
+
+describe("texture uploads", () => {
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const PNG2 = Buffer.concat([PNG, Buffer.from("extra")]); // different bytes, still starts like a PNG
+
+  async function ticket(roomId: string, opts: { spectate?: boolean; name?: string } = {}) {
+    const res = await api("POST", `/api/rooms/${roomId}/join`, {
+      name: opts.name ?? "Uploader",
+      clientId: `up-${Math.random().toString(36).slice(2, 12)}`,
+      ...(opts.spectate ? { spectate: true } : {}),
+    });
+    return res.body.ticket as string;
+  }
+
+  async function upload(roomId: string, tk: string, name: string, body: Buffer, query = "") {
+    const res = await fetch(url(`/api/rooms/${roomId}/textures?name=${encodeURIComponent(name)}${query}`), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tk}` },
+      body: new Uint8Array(body),
+    });
+    return { status: res.status, body: (await res.json()) as any };
+  }
+
+  const download = (roomId: string, tk: string | undefined, hash: string) =>
+    fetch(url(`/api/rooms/${roomId}/textures/${hash}`), {
+      ...(tk ? { headers: { Authorization: `Bearer ${tk}` } } : {}),
+    });
+
+  it("stores an upload, shares it through the document, and serves it back", async () => {
+    const { room } = await createRoom();
+    const peer = await connected(room.id);
+    const tk = await ticket(room.id, { name: "Ann" });
+    const up = await upload(room.id, tk, "signs/store_front", PNG);
+    expect(up.status).toBe(200);
+    expect(up.body).toMatchObject({ name: "signs/store_front", ext: "png", bytes: PNG.length, by: "Ann" });
+
+    await waitFor(() => peer.doc.getMap("textures").has("signs/store_front"));
+    const entry = peer.doc.getMap("textures").get("signs/store_front") as any;
+    expect(entry.hash).toBe(up.body.hash);
+
+    const res = await download(room.id, tk, entry.hash);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await res.arrayBuffer()).equals(PNG)).toBe(true);
+  });
+
+  it("needs a ticket for this room, and spectators cannot upload", async () => {
+    const a = await createRoom();
+    const b = await createRoom();
+    const tkA = await ticket(a.room.id);
+    const tkB = await ticket(b.room.id);
+    const up = await upload(a.room.id, tkA, "x", PNG);
+    expect((await download(a.room.id, undefined, up.body.hash)).status).toBe(401);
+    expect((await download(a.room.id, tkB, up.body.hash)).status).toBe(401);
+    expect((await upload(a.room.id, tkB, "y", PNG)).status).toBe(401);
+    expect((await upload(a.room.id, await ticket(a.room.id, { spectate: true }), "y", PNG)).status).toBe(403);
+    expect((await download(a.room.id, await ticket(a.room.id, { spectate: true }), up.body.hash)).status).toBe(200);
+  });
+
+  it("rejects bad names, non-images and oversize files", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    for (const bad of ["", "../x", "a b", "a//b", "/abs", ".hidden", "x".repeat(129)]) {
+      expect((await upload(room.id, tk, bad, PNG)).status).toBe(400);
+    }
+    expect((await upload(room.id, tk, "notimage", Buffer.from("hello world, definitely not an image"))).status).toBe(415);
+    expect((await upload(room.id, tk, "huge", Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]))).status).toBe(413);
+    expect((await upload(room.id, tk, "tga_no_hint", Buffer.alloc(30))).status).toBe(415);
+    const tga = Buffer.alloc(18 + 4);
+    tga[2] = 2;
+    tga.writeUInt16LE(1, 12);
+    tga.writeUInt16LE(1, 14);
+    tga[16] = 32;
+    expect((await upload(room.id, tk, "tga_ok", tga, "&ext=tga")).status).toBe(200);
+  });
+
+  it("stores identical files once, even under different names", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const one = await upload(room.id, tk, "one", PNG);
+    const two = await upload(room.id, tk, "two", PNG);
+    expect(one.body.hash).toBe(two.body.hash);
+    const { readdirSync } = await import("node:fs");
+    expect(readdirSync(join(dir, "blobs"))).toHaveLength(1);
+  });
+
+  it("replacing a texture repoints the name and the old file is collected later", async () => {
+    const { room } = await createRoom();
+    const peer = await connected(room.id);
+    const tk = await ticket(room.id);
+    const first = await upload(room.id, tk, "wall", PNG);
+    const second = await upload(room.id, tk, "wall", PNG2);
+    expect(second.body.hash).not.toBe(first.body.hash);
+    await waitFor(() => (peer.doc.getMap("textures").get("wall") as any)?.hash === second.body.hash);
+
+    expect(server.manager.collectBlobs(Date.now())).toBe(0); // too young
+    expect(server.manager.collectBlobs(Date.now() + 2 * 3_600_000)).toBe(1);
+    expect((await download(room.id, tk, first.body.hash)).status).toBe(404);
+    expect((await download(room.id, tk, second.body.hash)).status).toBe(200);
+  });
+
+  it("collects files when their room is deleted", async () => {
+    const { room, ownerKey } = await createRoom();
+    const tk = await ticket(room.id);
+    await upload(room.id, tk, "wall", PNG);
+    await api("DELETE", `/api/rooms/${room.id}`, undefined, { "X-Owner-Key": ownerKey });
+    expect(server.manager.collectBlobs(Date.now() + 2 * 3_600_000)).toBe(1);
+  });
+
+  it("enforces per-room limits", async () => {
+    await server.close();
+    server = await startServer(
+      loadConfig({}, { port: 0, host: "127.0.0.1", dataDir: dir, clientDist: undefined, maxRoomTextures: 2, maxRoomTextureBytes: PNG.length * 2 + 10 }),
+    );
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    expect((await upload(room.id, tk, "a", PNG)).status).toBe(200);
+    expect((await upload(room.id, tk, "b", PNG2)).status).toBe(200);
+    expect((await upload(room.id, tk, "c", PNG)).status).toBe(413); // count
+    expect((await upload(room.id, tk, "a", PNG)).status).toBe(200); // replacing does not count twice
+  });
+
+  it("keeps the texture list across a restart", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const up = await upload(room.id, tk, "wall", PNG);
+    await server.close();
+    server = await startIn(dir);
+    const tk2 = await ticket(room.id);
+    expect((await download(room.id, tk2, up.body.hash)).status).toBe(200);
+  });
+});
