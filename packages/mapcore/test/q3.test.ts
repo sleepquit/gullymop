@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { brushDefAsBrush, computeBrushGeometry, createBoxBrush, parseBrushDef, parseMap, parsePatch, tessellatePatch } from "../src";
+
+const PATCH = `{
+patchDef2
+{
+textures/base_wall/concrete
+( 3 3 0 0 0 )
+(
+( ( 0 0 0 0 0 ) ( 0 32 0 0 0.5 ) ( 0 64 0 0 1 ) )
+( ( 32 0 32 0.5 0 ) ( 32 32 32 0.5 0.5 ) ( 32 64 32 0.5 1 ) )
+( ( 64 0 0 1 0 ) ( 64 32 0 1 0.5 ) ( 64 64 0 1 1 ) )
+)
+}
+}`;
+
+const box = createBoxBrush([0, 0, 0], [64, 64, 64], "base/wall");
+const BRUSHDEF = `{\nbrushDef\n{\n${box.faces
+  .map((f) => `${f.points.map((p) => `( ${p.join(" ")} )`).join(" ")} ( ( 0.015625 0 0 ) ( 0 0.015625 0 ) ) base/wall 0 0 0`)
+  .join("\n")}\n}\n}`;
+
+describe("Quake 3 patches", () => {
+  it("reads and tessellates a patch", () => {
+    const p = parsePatch(PATCH)!;
+    expect(p).toMatchObject({ texture: "base_wall/concrete", width: 3, height: 3 });
+    const m = tessellatePatch(p, 4);
+    // 4×4 quads, two triangles a quad, both windings.
+    expect(m.positions.length).toBe(4 * 4 * 4 * 9);
+    // The middle of the curve is at half the control height.
+    const zs = m.positions.filter((_, i) => i % 3 === 2);
+    expect(Math.max(...zs)).toBeCloseTo(16);
+  });
+  it("survives a round trip through the map parser", () => {
+    const doc = parseMap(`{\n"classname" "worldspawn"\n${PATCH}\n}\n`);
+    const prim = doc.entities[0]!.primitives[0]!;
+    expect(prim.kind).toBe("opaque");
+    expect(parsePatch((prim as { raw: string }).raw)).not.toBeNull();
+  });
+});
+
+describe("Quake 3 brush primitives", () => {
+  it("reads a brushDef into a brush with the right shape", () => {
+    const faces = parseBrushDef(BRUSHDEF)!;
+    expect(faces).toHaveLength(6);
+    const g = computeBrushGeometry(brushDefAsBrush("b", faces));
+    expect(g.valid).toBe(true);
+    expect(g.vertices).toHaveLength(8);
+  });
+});

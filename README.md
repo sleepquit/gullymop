@@ -355,7 +355,8 @@ The server reads these environment variables (all optional):
 - `mapcore` parses and writes `.map` files (Standard, Valve 220, Quake 2
   surface attributes). Layers, groups and unknown properties are kept as
   ordinary key/values so TrenchBroom round trips are byte-identical;
-  patches and brush primitives are kept as opaque text. Items get stable ids at
+  Quake 3 patches and brush primitives are kept as opaque text (and drawn,
+  not edited). Items get stable ids at
   parse time that are never written to the file.
 - `doc` holds a map as a Yjs document so edits merge. Brush geometry is one
   value that changes whole (last writer wins), texturing is per face, entity

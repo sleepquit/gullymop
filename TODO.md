@@ -54,7 +54,8 @@ a checkpoint timeline, a "not downloaded" warning on rooms that expire soon.
 
 ## Format and compatibility
 
-- Quake 2/3 and Hexen 2/Daikatana variants beyond preserving them.
+- Editing Quake 3 patches and brush primitives (they are drawn and kept
+  exactly, but cannot be moved or reshaped).
 - Quake 3 shaders (`shaderSearchPath`) and the worldspawn `wad` list
   (`materials.attribute`): every WAD found is read today.
 

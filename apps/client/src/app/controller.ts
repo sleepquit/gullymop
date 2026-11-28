@@ -228,7 +228,7 @@ function applyDoc(doc: MapDoc, keepCamera: boolean): void {
     }),
   );
   if (!keepCamera && scene.stats.opaquePrimitives > 0) {
-    S.logMessage("info", `${scene.stats.opaquePrimitives} patch or brush-primitive object(s) are kept in the file but not drawn yet.`);
+    S.logMessage("info", `${scene.stats.opaquePrimitives} Quake 3 patch or brush-primitive object(s): drawn and kept exactly as written, but not editable.`);
   }
   let hidden = S.hiddenLayers.value;
   if (keepCamera) {

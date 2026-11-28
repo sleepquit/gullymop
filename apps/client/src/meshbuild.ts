@@ -1,7 +1,13 @@
 import {
   classname,
+  brushDefAsBrush,
+  brushDefTexCoords,
   computeBrushGeometry,
   entityAngles,
+  parseBrushDef,
+  parsePatch,
+  tessellatePatch,
+  type OpaquePrimitive,
   modelAttribute,
   resolveModel,
   type ModelRef,
@@ -187,6 +193,27 @@ export function buildScene(input: BuildInput): BuiltScene {
       if (hidden?.has(prim.id)) return;
       if (prim.kind === "opaque") {
         stats.opaquePrimitives++;
+        // Quake 3 patches and brush primitives are kept as text but still drawn.
+        const work = opaqueWork(prim);
+        if (!work) return;
+        const owner: OwnerRef = { entityId: entity.id, brushId: prim.id, faceId: "" };
+        for (const part of work.parts) {
+          const a = batchFor(layerId, part.texture);
+          for (let i = 0; i < part.positions.length; i++) a.positions.push(part.positions[i]!);
+          for (let i = 0; i < part.normals.length; i++) a.normals.push(part.normals[i]!);
+          for (let i = 0; i < part.uvs.length; i++) a.uvs.push(part.uvs[i]!);
+          for (let i = 0; i < part.positions.length / 9; i++) a.owners.push(owner);
+          stats.triangles += part.positions.length / 9;
+        }
+        if (work.bounds) {
+          bounds = grow(grow(bounds, work.bounds.min), work.bounds.max);
+          growEntity(entityIndex, work.bounds.min);
+          growEntity(entityIndex, work.bounds.max);
+          objectBounds.set(prim.id, work.bounds);
+        }
+        let edges = edgeAcc.get(layerId);
+        if (!edges) edgeAcc.set(layerId, (edges = []));
+        for (let i = 0; i < work.edges.length; i++) edges.push(work.edges[i]!);
         return;
       }
       stats.brushes++;
@@ -308,6 +335,82 @@ export function buildScene(input: BuildInput): BuiltScene {
   for (const [layerId, list] of edgeAcc) edges.set(layerId, new Float32Array(list));
 
   return { layers, batches, points, problems, bounds, entityBounds, objectBounds, edges, layerOf, stats };
+}
+
+interface OpaquePart {
+  texture: string;
+  positions: number[];
+  normals: number[];
+  uvs: number[];
+}
+
+/** Triangles, outline and bounds of a Quake 3 patch or brush primitive, cached per primitive object. */
+const opaqueCache = new WeakMap<object, { parts: OpaquePart[]; edges: number[]; bounds: Bounds | null } | null>();
+function opaqueWork(prim: OpaquePrimitive): { parts: OpaquePart[]; edges: number[]; bounds: Bounds | null } | null {
+  const hit = opaqueCache.get(prim);
+  if (hit !== undefined) return hit;
+  let result: { parts: OpaquePart[]; edges: number[]; bounds: Bounds | null } | null = null;
+  const patch = /\bpatchDef[23]\b/.test(prim.raw) ? parsePatch(prim.raw) : null;
+  if (patch) {
+    const m = tessellatePatch(patch);
+    const normals: number[] = [];
+    for (let i = 0; i < m.positions.length; i += 9) {
+      const p = m.positions;
+      const ux = p[i + 3]! - p[i]!, uy = p[i + 4]! - p[i + 1]!, uz = p[i + 5]! - p[i + 2]!;
+      const vx = p[i + 6]! - p[i]!, vy = p[i + 7]! - p[i + 1]!, vz = p[i + 8]! - p[i + 2]!;
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      nx /= l, ny /= l, nz /= l;
+      normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    }
+    result = { parts: [{ texture: m.texture, positions: m.positions, normals, uvs: m.uvs }], edges: m.edges, bounds: boundsOf(m.positions) };
+  } else if (/\bbrushDef\b/.test(prim.raw)) {
+    const faces = parseBrushDef(prim.raw);
+    if (faces) {
+      const geometry = computeBrushGeometry(brushDefAsBrush(prim.id, faces));
+      const byTexture = new Map<string, OpaquePart>();
+      const edges: number[] = [];
+      const all: number[] = [];
+      geometry.faces.forEach((fg, i) => {
+        const face = faces[i]!;
+        const n = fg.plane?.normal;
+        if (!n || fg.vertices.length < 3) return;
+        let part = byTexture.get(face.texture);
+        if (!part) byTexture.set(face.texture, (part = { texture: face.texture, positions: [], normals: [], uvs: [] }));
+        const put = (k: number): void => {
+          const v = fg.vertices[k]!;
+          const [s, t] = brushDefTexCoords(face, n, v);
+          part!.positions.push(v[0], v[1], v[2]);
+          part!.normals.push(n[0], n[1], n[2]);
+          part!.uvs.push(s, -t);
+        };
+        for (let k = 1; k < fg.vertices.length - 1; k++) put(0), put(k), put(k + 1);
+        for (let k = 0; k < fg.vertices.length; k++) {
+          const a = fg.vertices[k]!;
+          const b = fg.vertices[(k + 1) % fg.vertices.length]!;
+          edges.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+          all.push(a[0], a[1], a[2]);
+        }
+      });
+      if (byTexture.size) result = { parts: [...byTexture.values()], edges, bounds: boundsOf(all) };
+    }
+  }
+  opaqueCache.set(prim, result);
+  return result;
+}
+
+function boundsOf(xyz: number[]): Bounds | null {
+  if (xyz.length < 3) return null;
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < xyz.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const v = xyz[i + k]!;
+      if (v < min[k]!) min[k] = v;
+      if (v > max[k]!) max[k] = v;
+    }
+  }
+  return { min, max };
 }
 
 /**
