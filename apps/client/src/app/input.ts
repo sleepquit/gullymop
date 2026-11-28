@@ -45,7 +45,21 @@ type Drag =
     }
   | { kind: "draw"; pane: PaneKind; start: Vec3; plane: { normal: Vec3; point: Vec3 }; bounds: Bounds | null }
   | { kind: "paint" }
-  | { kind: "extrude"; pane: PaneKind; original: Brush; faceId: string; normal: Vec3; origin: Vec3; applied: number; started: boolean }
+  | {
+      kind: "extrude";
+      /** extrude: move the face; split: Ctrl, make a new brush; slide: Alt, move the face along itself. */
+      mode: "extrude" | "split" | "slide";
+      pane: PaneKind;
+      original: Brush;
+      entityId: string;
+      faceId: string;
+      normal: Vec3;
+      origin: Vec3;
+      applied: number;
+      appliedDelta: string;
+      slabId: string;
+      started: boolean;
+    }
   | { kind: "tool"; drag: T.ToolDrag };
 
 const DRAG_THRESHOLD = 4;
@@ -114,6 +128,7 @@ function toggleInSelection(base: Selection, hit: PickHit, forceAdd = false): Sel
 
 interface ExtrudeTarget {
   brush: Brush;
+  entityId: string;
   faceId: string;
   normal: Vec3;
   origin: Vec3;
@@ -127,16 +142,17 @@ function extrudeTarget(pane: PaneRect, x: number, y: number): ExtrudeTarget | nu
   if (pane.kind === "3d") {
     const hit = viewer.pickAll("3d", x, y).find((h) => h.brushId && selected.some((s) => s.brush.id === h.brushId));
     if (!hit?.faceId) return null;
-    const brush = selected.find((s) => s.brush.id === hit.brushId)!.brush;
+    const owned = selected.find((s) => s.brush.id === hit.brushId)!;
+    const brush = owned.brush;
     const fp = facePolygons(brush).find((f) => f.face.id === hit.faceId);
-    return fp ? { brush, faceId: fp.face.id, normal: fp.plane.normal, origin: hit.point, polygon: fp.vertices } : null;
+    return fp ? { brush, entityId: owned.entityId, faceId: fp.face.id, normal: fp.plane.normal, origin: hit.point, polygon: fp.vertices } : null;
   }
   const a = VIEW_AXES[pane.kind];
   const cursor = viewer.worldAt2D(pane.kind, x, y);
   if (!cursor) return null;
   let best: ExtrudeTarget | null = null;
   let bestD = 10 / viewer.zoom2d;
-  for (const { brush } of selected) {
+  for (const { brush, entityId } of selected) {
     for (const fp of facePolygons(brush)) {
       if (Math.abs(fp.plane.normal[a.normal]) > 1e-3) continue; // only faces seen edge-on
       // Distance from the cursor to the face's edge as drawn in this view.
@@ -146,7 +162,7 @@ function extrudeTarget(pane: PaneRect, x: number, y: number): ExtrudeTarget | nu
       const inside = cursor[a.right] >= Math.min(...xs) - bestD && cursor[a.right] <= Math.max(...xs) + bestD && cursor[a.up] >= Math.min(...ys) - bestD && cursor[a.up] <= Math.max(...ys) + bestD;
       if (inside && d < bestD) {
         bestD = d;
-        best = { brush, faceId: fp.face.id, normal: fp.plane.normal, origin: cursor, polygon: fp.vertices };
+        best = { brush, entityId, faceId: fp.face.id, normal: fp.plane.normal, origin: cursor, polygon: fp.vertices };
       }
     }
   }
@@ -193,7 +209,20 @@ function beginLeftDrag(e: PointerEvent): Drag | null {
   if (press.shift && S.canEdit.value) {
     const target = extrudeTarget(pane, press.x, press.y);
     if (target) {
-      return { kind: "extrude", pane: pane.kind, original: target.brush, faceId: target.faceId, normal: target.normal, origin: target.origin, applied: 0, started: false };
+      return {
+        kind: "extrude",
+        mode: press.ctrl ? "split" : press.alt ? "slide" : "extrude",
+        pane: pane.kind,
+        original: target.brush,
+        entityId: target.entityId,
+        faceId: target.faceId,
+        normal: target.normal,
+        origin: target.origin,
+        applied: 0,
+        appliedDelta: "0,0,0",
+        slabId: globalThis.crypto.randomUUID(),
+        started: false,
+      };
     }
     return null;
   }
@@ -301,7 +330,40 @@ function updateDraw(d: Extract<Drag, { kind: "draw" }>, e: PointerEvent): void {
   viewer.setPreviewBox(d.bounds);
 }
 
+/** Where the mouse is on the dragged face's plane (for sliding a face). */
+function slideDelta(d: Extract<Drag, { kind: "extrude" }>, x: number, y: number): Vec3 | null {
+  const n = d.normal;
+  let p: Vec3 | null;
+  if (d.pane === "3d") {
+    const ray = viewer.ray("3d", x, y);
+    if (!ray) return null;
+    const denom = n[0] * ray.dir[0] + n[1] * ray.dir[1] + n[2] * ray.dir[2];
+    if (Math.abs(denom) < 1e-4) return null;
+    const t = (n[0] * (d.origin[0] - ray.origin[0]) + n[1] * (d.origin[1] - ray.origin[1]) + n[2] * (d.origin[2] - ray.origin[2])) / denom;
+    p = [ray.origin[0] + ray.dir[0] * t, ray.origin[1] + ray.dir[1] * t, ray.origin[2] + ray.dir[2] * t];
+  } else {
+    p = viewer.worldAt2D(d.pane as View2D, x, y);
+    if (p) p[VIEW_AXES[d.pane as View2D].normal] = d.origin[VIEW_AXES[d.pane as View2D].normal];
+  }
+  if (!p) return null;
+  const raw: Vec3 = [p[0] - d.origin[0], p[1] - d.origin[1], p[2] - d.origin[2]];
+  // Keep it in the face's plane, then on the grid.
+  const along = raw[0] * n[0] + raw[1] * n[1] + raw[2] * n[2];
+  const step = E.step();
+  return raw.map((v, i) => snap(v - along * n[i]!, step)) as Vec3;
+}
+
 function updateExtrude(d: Extract<Drag, { kind: "extrude" }>, e: PointerEvent): void {
+  if (d.mode === "slide") {
+    const delta = slideDelta(d, e.clientX, e.clientY);
+    if (!delta || delta.join(",") === d.appliedDelta) return;
+    if (!d.started) {
+      startUndoGroup();
+      d.started = true;
+    }
+    if (Sh.slideFace(d.original, d.faceId, delta)) d.appliedDelta = delta.join(",");
+    return;
+  }
   const raw = extrudeDistance(d, e.clientX, e.clientY);
   if (raw === null) return;
   const dist = snap(raw, E.step());
@@ -310,7 +372,8 @@ function updateExtrude(d: Extract<Drag, { kind: "extrude" }>, e: PointerEvent): 
     startUndoGroup();
     d.started = true;
   }
-  if (Sh.extrude(d.original, d.faceId, dist)) d.applied = dist;
+  const ok = d.mode === "split" ? Sh.extrudeSplit(d.original, d.entityId, d.faceId, dist, d.slabId) : Sh.extrude(d.original, d.faceId, dist);
+  if (ok) d.applied = dist;
 }
 
 function endDrag(commit: boolean): void {
@@ -331,6 +394,10 @@ function endDrag(commit: boolean): void {
     }
   }
   if (d.kind === "draw" && commit && d.bounds) E.createBrush(d.bounds);
+  // After an extrude split the new brush is selected, as in TrenchBroom.
+  if (d.kind === "extrude" && d.mode === "split" && commit && d.applied !== 0) {
+    setSelection({ entities: new Set(), brushes: new Set([d.slabId]) });
+  }
 }
 
 /** Esc during a drag cancels it, undoing any change (TrenchBroom). */

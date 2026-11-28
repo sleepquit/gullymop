@@ -134,7 +134,9 @@ volume. Esc cancels a drag, then the tool, then the selection.
   axis), arrow keys and Page Up/Down, or *Move by* in the info bar. Ctrl +
   drag or Ctrl + arrow duplicates and moves. Texture lock is on.
 - *Extrude:* Shift + drag a face of a selected brush (the face under the
-  cursor is outlined in yellow; in 2D, the edge nearest the cursor).
+  cursor is outlined in yellow; in 2D, the edge nearest the cursor). Add Ctrl
+  to make a new brush instead (dragging inward splits the brush there); use
+  Alt + Shift to slide the face along its own plane.
 - *Flip and turn:* Ctrl+F and Ctrl+Alt+F mirror; Alt + arrows and Alt + Page
   Up/Down turn by 90° (roll, yaw, pitch).
 - *Tools* (toolbar or keys; Shift+Esc leaves a tool):

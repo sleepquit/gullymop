@@ -23,12 +23,11 @@ face selection and texture alignment, layers, groups, hide/isolate, select
 touching/inside/tall, replace texture, smart flags and color editors,
 context menu, paste at the mouse, undo restoring the selection, entity
 link lines, selection dimensions in 2D, select by line number, move camera
-to, point and portal files, group bounds.
+to, point and portal files, group bounds, extrude split, sliding faces.
 
 Still to do, roughly in order of how much TrenchBroom users will miss them:
 
-- Sweep tool (Y); extrude split (Ctrl + Shift + drag) and stamping; moving a
-  face sideways (Alt + Shift + drag); the clip tool's "matching plane".
+- Sweep tool (Y); the clip tool's "matching plane".
 - UV editor view in the Face tab (dragging the texture on a picture of the
   face); justify buttons; texture alignment shortcuts in 2D views.
 - Standard-format texture lock for rotation, scale and shear (Valve is exact;

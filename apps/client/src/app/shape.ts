@@ -1,4 +1,4 @@
-import { LOCAL_ORIGIN, replaceBrushes, setProperty, swapBrushes } from "@gullymop/doc";
+import { LOCAL_ORIGIN, addBrush, deleteBrushes, replaceBrushes, roots, setProperty, swapBrushes } from "@gullymop/doc";
 import {
   about,
   applyAffine,
@@ -6,6 +6,8 @@ import {
   brushesBounds,
   clipBrush,
   computeBrushGeometry,
+  facePlane,
+  facePolygons,
   det3,
   flipMatrix,
   flipPoints,
@@ -220,6 +222,61 @@ export function extrude(original: Brush, faceId: string, distance: number): bool
   if (!moved) return false;
   const session = S.session.value;
   if (!session) return false;
+  session.doc.transact(() => replaceBrushes(session.doc, [moved]), LOCAL_ORIGIN);
+  return true;
+}
+
+/**
+ * Ctrl + Shift + drag (TrenchBroom's extrude split): dragging a face outward
+ * makes a new brush that fills the space it sweeps; dragging it inward splits
+ * the brush in two at that depth. The new brush is `slabId` (created, updated
+ * or removed as the drag goes), in the original's entity.
+ */
+export function extrudeSplit(original: Brush, entityId: string, faceId: string, distance: number, slabId: string): boolean {
+  const session = S.session.value;
+  const doc = S.currentDoc.value;
+  const face = original.faces.find((f) => f.id === faceId);
+  const plane = face && facePlane(face);
+  if (!session || !doc || !face || !plane) return false;
+  const texture = newBrushTexture();
+  let keep: Brush = original;
+  let slab: Brush | null = null;
+  if (distance > 0) {
+    const extended = moveFace(original, faceId, distance);
+    if (!extended) return false;
+    slab = clipBrush(extended, flipPoints(face.points), texture, doc.format);
+  } else if (distance < 0) {
+    const cut = face.points.map((p) => [p[0] + plane.normal[0] * distance, p[1] + plane.normal[1] * distance, p[2] + plane.normal[2] * distance]) as [Vec3, Vec3, Vec3];
+    const inner = clipBrush(original, cut, texture, doc.format);
+    const outer = clipBrush(original, flipPoints(cut), texture, doc.format);
+    if (!inner || !outer || !computeBrushGeometry(inner).valid) return false;
+    keep = inner;
+    slab = outer;
+  }
+  if (slab) {
+    if (!computeBrushGeometry(slab).valid) return false;
+    slab = { ...slab, id: slabId };
+  }
+  session.doc.transact(() => {
+    replaceBrushes(session.doc, [keep]);
+    const exists = roots(session.doc).primitives.has(slabId);
+    if (slab && exists) replaceBrushes(session.doc, [slab]);
+    else if (slab) addBrush(session.doc, entityId, slab);
+    else if (exists) deleteBrushes(session.doc, [slabId]);
+  }, LOCAL_ORIGIN);
+  return true;
+}
+
+/** Alt + Shift + drag: slides a face along its own plane by `delta`, dragging its corners with it. */
+export function slideFace(original: Brush, faceId: string, delta: Vec3): boolean {
+  const session = S.session.value;
+  const doc = S.currentDoc.value;
+  const fp = facePolygons(original).find((f) => f.face.id === faceId);
+  if (!session || !doc || !fp) return false;
+  const moved = delta.every((v) => v === 0)
+    ? original
+    : moveVertices(original, fp.vertices.map((v) => ({ from: v, to: [v[0] + delta[0], v[1] + delta[1], v[2] + delta[2]] as Vec3 })), newBrushTexture(), doc.format);
+  if (!moved) return false;
   session.doc.transact(() => replaceBrushes(session.doc, [moved]), LOCAL_ORIGIN);
   return true;
 }
