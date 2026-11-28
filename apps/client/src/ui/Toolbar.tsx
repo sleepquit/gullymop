@@ -31,7 +31,7 @@ function ToolButton(props: { id: string; icon: string; letter: string }): JSX.El
   void S.canEdit.value;
   const on = a.checked?.() ?? false;
   const enabled = a.enabled ? a.enabled() : true;
-  const built = props.id !== "tool.sweep";
+  const built = true;
   return (
     <button
       type="button"

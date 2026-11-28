@@ -149,6 +149,12 @@ volume. Esc cancels a drag, then the tool, then the selection.
   - **Rotate (R):** drag in a 2D view (15° steps, Shift 1°) about the center
     handle, which you can drag; or set an angle and axis in the info bar.
   - **Scale (T)** and **Shear (G):** drag the box handles in a 2D view.
+  - **Sweep (Y):** Shift + click faces, then place the yellow destination cap
+    by dragging in any view (Alt: up/down in 3D) or with the arrow and page
+    keys; the 90° turn keys turn it 15°. The info bar sets segments, path (arc,
+    straight, S-bend), iterations (repeat from the cap: an arc that rises
+    becomes a spiral stair), turn, scale and integer snapping. Enter fills the
+    gap with brushes; Esc puts the cap back.
 - *CSG (Edit › CSG):* Ctrl+J convex merge, Ctrl+K subtract (from every visible
   brush the selection touches), Ctrl+Shift+K hollow (walls one grid step
   thick), Ctrl+L intersect. New faces take the texture of a face on the same

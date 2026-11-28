@@ -4,6 +4,8 @@ import { VIEW_AXES, snap, type PaneKind, type View2D } from "../views";
 import { highlightHooks, selectionBounds, viewer } from "./controller";
 import { step } from "./edit";
 import * as Sh from "./shape";
+import * as SW from "./sweeptool";
+import { identitySweep, isNoOp } from "../sweep";
 import * as S from "./store";
 
 /**
@@ -25,6 +27,7 @@ const TITLES: Record<S.Tool, string> = {
   rotate: "Rotate Tool",
   scale: "Scale Tool",
   shear: "Shear Tool",
+  sweep: "Sweep Tool",
 };
 
 /** Turns a tool on, or off if it is on (TrenchBroom's toolbar buttons toggle). */
@@ -41,6 +44,10 @@ export function toggleTool(t: S.Tool): void {
     S.notify("info", `Select one or more brushes first, then use the ${TITLES[t]}.`);
     return;
   }
+  if (t === "sweep" && S.faceSelection.value.size === 0) {
+    S.notify("info", "Shift + click one or more faces first, then use the Sweep Tool.");
+    return;
+  }
   if (NEEDS_SELECTION.includes(t) && !selectionBounds()) {
     S.notify("info", `Select something first, then use the ${TITLES[t]}.`);
     return;
@@ -55,6 +62,7 @@ export function setTool(t: S.Tool | null): void {
   S.handleSelection.value = new Set();
   S.brushPoints.value = [];
   S.toolCenter.value = t === "rotate" ? Sh.selectionCenter() : null;
+  S.sweepTransform.value = identitySweep();
   refreshToolOverlay();
 }
 
@@ -147,6 +155,10 @@ export function refreshToolOverlay(): void {
   clear("tool-lines");
   clear("tool-lines-2");
   if (!t) return;
+  if (t === "sweep") {
+    SW.refreshSweepOverlay();
+    return;
+  }
   if (t === "vertex" || t === "edge" || t === "face") {
     const hs = handles();
     const sel = S.handleSelection.value;
@@ -183,6 +195,7 @@ highlightHooks.push(refreshToolOverlay);
 // ---- mouse ----------------------------------------------------------------------------------
 
 export type ToolDrag =
+  | SW.CapDrag
   | { kind: "handles"; pane: PaneKind; originals: Sh.OwnedBrush[]; grabbed: Handle; moving: Handle[]; plane: { normal: Vec3; point: Vec3 }; applied: Vec3; started: boolean }
   | { kind: "clip-point"; index: number; pane: PaneKind }
   | { kind: "center"; pane: PaneKind }
@@ -218,6 +231,8 @@ export function toolPointerDown(pane: PaneRect, e: PointerEvent): ToolDrag | "ha
   const x = e.clientX;
   const y = e.clientY;
   if (!t) return null;
+
+  if (t === "sweep") return SW.capPointerDown(pane.kind, x, y, e.altKey) ?? "handled";
 
   if (t === "vertex" || t === "edge" || t === "face") {
     const hs = handles();
@@ -327,6 +342,9 @@ export function toolPointerMove(d: ToolDrag, e: PointerEvent): void {
   const y = e.clientY;
   const g = step();
   switch (d.kind) {
+    case "sweep-cap":
+      SW.capPointerMove(d, x, y);
+      return;
     case "handles": {
       const p = d.pane === "3d" ? viewer.pointOnPlane("3d", x, y, d.plane.normal, d.plane.point) : viewer.worldAt2D(d.pane, x, y);
       if (!p) return;
@@ -440,6 +458,10 @@ function rotationFor(axis: 0 | 1 | 2, degrees: number): ReturnType<typeof shearM
 }
 
 export function toolPointerUp(d: ToolDrag, cancel: boolean): void {
+  if (d.kind === "sweep-cap") {
+    if (cancel) SW.capPointerCancel(d);
+    return;
+  }
   if ((d.kind === "handles" || d.kind === "rotate" || d.kind === "box") && d.started) endGroup(cancel);
   refreshToolOverlay();
 }
@@ -451,6 +473,7 @@ export function toolKey(k: "enter" | "toggle" | "cancel"): boolean {
   if (k === "enter") {
     if (t === "clip") Sh.applyClip();
     else if (t === "brush") Sh.buildBrushFromPoints();
+    else if (t === "sweep") return SW.applySweep();
     else return false;
     refreshToolOverlay();
     return true;
@@ -466,6 +489,7 @@ export function toolKey(k: "enter" | "toggle" | "cancel"): boolean {
   if (t === "clip" && S.clipPoints.value.length > 0) S.clipPoints.value = S.clipPoints.value.slice(0, -1);
   else if (t === "brush" && S.brushPoints.value.length > 0) S.brushPoints.value = S.brushPoints.value.slice(0, -1);
   else if ((t === "vertex" || t === "edge" || t === "face") && S.handleSelection.value.size > 0) S.handleSelection.value = new Set();
+  else if (t === "sweep" && !isNoOp(S.sweepTransform.value)) SW.resetCap();
   else setTool(null);
   refreshToolOverlay();
   return true;

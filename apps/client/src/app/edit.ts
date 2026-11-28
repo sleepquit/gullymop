@@ -35,7 +35,7 @@ import * as S from "./store";
  * is one undo step for this user and atomic for everyone else.
  */
 
-const editable = (): boolean => {
+export const editable = (): boolean => {
   if (S.canEdit.value) return true;
   if (S.session.value?.role === "spectator") S.notify("info", "You are watching this room; spectators cannot edit.");
   else if (!S.session.value && S.currentDoc.value) S.notify("info", "This map is only being viewed. Start a room with it to edit (File › Start a room with this map).");

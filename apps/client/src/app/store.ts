@@ -1,3 +1,4 @@
+import { identitySweep, type SweepParams, type SweepTransform } from "../sweep";
 import { computed, signal } from "@preact/signals";
 import type { Bounds, EntityIndex, GameConfig, MapDoc } from "@gullymop/mapcore";
 import type { CheckpointSummary, License, PublicMapSummary, RoomSummary } from "../api";
@@ -64,8 +65,11 @@ export const selection = signal<Selection>(emptySelection());
 export const faceSelection = signal<Set<string>>(new Set());
 
 /** The modal tool, as in TrenchBroom's toolbar (null: select, move, draw and extrude). */
-export type Tool = "brush" | "clip" | "vertex" | "edge" | "face" | "rotate" | "scale" | "shear";
+export type Tool = "brush" | "clip" | "vertex" | "edge" | "face" | "rotate" | "scale" | "shear" | "sweep";
 export const tool = signal<Tool | null>(null);
+/** Sweep tool: where the destination cap is, and how the gap is filled. */
+export const sweepTransform = signal<SweepTransform>(identitySweep());
+export const sweepParams = signal<SweepParams>(stored("sweepParams", { segments: 8, iterations: 1, path: "arc", snapToInteger: true }));
 /** Clip tool: placed points and which side to keep. */
 export const clipPoints = signal<Array<[number, number, number]>>([]);
 export const clipSide = signal<"front" | "back" | "both">("front");

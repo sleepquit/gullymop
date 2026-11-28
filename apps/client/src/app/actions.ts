@@ -10,6 +10,7 @@ import * as O from "./organize";
 import * as Sh from "./shape";
 import * as S from "./store";
 import * as T from "./tools";
+import * as SW from "./sweeptool";
 
 /**
  * Every command, with TrenchBroom's default shortcut, in one table. The menu
@@ -84,8 +85,15 @@ function toggle(sig: { value: boolean }, key: string): void {
   S.persist(key, sig.value);
 }
 
+/** The 90° turn keys turn the selection, or the sweep tool's cap by 15°. */
+function turn(pane: PaneKind, kind: "roll" | "yaw" | "pitch", clockwise: boolean): void {
+  if (S.tool.value !== "sweep") return Sh.rotate90(pane, kind, clockwise);
+  SW.turnCap(kind === "yaw" ? 2 : kind === "roll" ? Sh.viewAxis(pane) : Sh.rightAxis(pane), clockwise);
+}
+
 /** Arrow and page keys: move textures when faces are selected, else move (or duplicate and move) objects. */
 const arrow = (key: "up" | "down" | "left" | "right" | "pgup" | "pgdown", duplicate: boolean) => (pane: PaneKind) => {
+  if (S.tool.value === "sweep") return SW.nudgeCap(E.keyDirection(pane, key));
   if (F.hasFaceSelection()) {
     const mod = duplicate ? "fine" : "normal";
     if (key === "pgup" || key === "pgdown") F.rotateFaces(key === "pgdown", mod);
@@ -243,7 +251,7 @@ const list: Action[] = [
   { id: "tool.rotate", label: "Rotate Tool", keys: ["R"], run: () => T.toggleTool("rotate"), enabled: editing, checked: () => S.tool.value === "rotate", hint: "Drag in a 2D view to turn about the center; drag the center to move it" },
   { id: "tool.scale", label: "Scale Tool", keys: ["T"], run: () => T.toggleTool("scale"), enabled: editing, checked: () => S.tool.value === "scale", hint: "Drag the box handles in a 2D view" },
   { id: "tool.shear", label: "Shear Tool", keys: ["G"], run: () => T.toggleTool("shear"), enabled: editing, checked: () => S.tool.value === "shear", hint: "Drag the middle of a box edge in a 2D view" },
-  { id: "tool.sweep", label: "Sweep Tool", keys: ["Y"], run: notBuilt(NOT_YET["sweep"]!), enabled: () => false },
+  { id: "tool.sweep", label: "Sweep Tool", keys: ["Y"], run: () => T.toggleTool("sweep"), enabled: editing, checked: () => S.tool.value === "sweep", hint: "Shift + click faces first; drag or use the arrow keys to place the yellow cap, Enter fills the gap" },
   { id: "tool.deactivate", label: "Deactivate Current Tool", keys: ["Shift+Esc"], run: () => T.setTool(null), enabled: () => S.tool.value !== null },
   { id: "tool.perform", label: "Perform Clip / Create Brush", keys: ["Return"], run: () => void T.toolKey("enter"), enabled: () => S.tool.value === "clip" || S.tool.value === "brush" },
   { id: "tool.clipSide", label: "Toggle Clip Side", keys: ["Ctrl+Return"], run: () => void T.toolKey("toggle"), enabled: () => S.tool.value === "clip" },
@@ -268,12 +276,12 @@ const list: Action[] = [
   { id: "map.texRight", label: "Move Textures Right (Coarse)", keys: ["Shift+Right"], run: coarse("right") },
   { id: "map.texCCW", label: "Rotate Textures Counter-clockwise (Coarse)", keys: ["Shift+PgUp"], run: coarse("pgup") },
   { id: "map.texCW", label: "Rotate Textures Clockwise (Coarse)", keys: ["Shift+PgDown"], run: coarse("pgdown") },
-  { id: "map.rollCW", label: "Roll Objects Clockwise", keys: ["Alt+Up"], run: (p) => Sh.rotate90(p, "roll", true), enabled: () => editing() && hasSelection() },
-  { id: "map.rollCCW", label: "Roll Objects Counter-clockwise", keys: ["Alt+Down"], run: (p) => Sh.rotate90(p, "roll", false), enabled: () => editing() && hasSelection() },
-  { id: "map.yawCW", label: "Yaw Objects Clockwise", keys: ["Alt+Left"], run: (p) => Sh.rotate90(p, "yaw", true), enabled: () => editing() && hasSelection() },
-  { id: "map.yawCCW", label: "Yaw Objects Counter-clockwise", keys: ["Alt+Right"], run: (p) => Sh.rotate90(p, "yaw", false), enabled: () => editing() && hasSelection() },
-  { id: "map.pitchCW", label: "Pitch Objects Clockwise", keys: ["Alt+PgUp"], run: (p) => Sh.rotate90(p, "pitch", true), enabled: () => editing() && hasSelection() },
-  { id: "map.pitchCCW", label: "Pitch Objects Counter-clockwise", keys: ["Alt+PgDown"], run: (p) => Sh.rotate90(p, "pitch", false), enabled: () => editing() && hasSelection() },
+  { id: "map.rollCW", label: "Roll Objects Clockwise", keys: ["Alt+Up"], run: (p) => turn(p, "roll", true), enabled: () => editing() && (hasSelection() || S.tool.value === "sweep") },
+  { id: "map.rollCCW", label: "Roll Objects Counter-clockwise", keys: ["Alt+Down"], run: (p) => turn(p, "roll", false), enabled: () => editing() && (hasSelection() || S.tool.value === "sweep") },
+  { id: "map.yawCW", label: "Yaw Objects Clockwise", keys: ["Alt+Left"], run: (p) => turn(p, "yaw", true), enabled: () => editing() && (hasSelection() || S.tool.value === "sweep") },
+  { id: "map.yawCCW", label: "Yaw Objects Counter-clockwise", keys: ["Alt+Right"], run: (p) => turn(p, "yaw", false), enabled: () => editing() && (hasSelection() || S.tool.value === "sweep") },
+  { id: "map.pitchCW", label: "Pitch Objects Clockwise", keys: ["Alt+PgUp"], run: (p) => turn(p, "pitch", true), enabled: () => editing() && (hasSelection() || S.tool.value === "sweep") },
+  { id: "map.pitchCCW", label: "Pitch Objects Counter-clockwise", keys: ["Alt+PgDown"], run: (p) => turn(p, "pitch", false), enabled: () => editing() && (hasSelection() || S.tool.value === "sweep") },
 
   // Room
   { id: "room.copyLink", label: "Copy Room Link", run: () => void C.copyRoomLink(), enabled: inRoom },

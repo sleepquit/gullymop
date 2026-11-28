@@ -7,6 +7,7 @@ import * as Sh from "../app/shape";
 import * as S from "../app/store";
 import { refreshToolOverlay, setTool, toolKey, toolTitle } from "../app/tools";
 import { formatChord } from "../keymap";
+import * as SW from "../app/sweeptool";
 
 /**
  * TrenchBroom's context-sensitive bar above the map views: what the active
@@ -25,6 +26,7 @@ export function InfoBar(): JSX.Element {
       {t === "vertex" || t === "edge" || t === "face" ? <HandleOptions /> : null}
       {t === "rotate" ? <RotateOptions /> : null}
       {t === "scale" ? <ScaleOptions /> : null}
+      {t === "sweep" ? <SweepOptions /> : null}
       {t === "shear" ? <span class="muted">Drag the middle of an edge of the box in a 2D view; the opposite edge stays put.</span> : null}
       {t ? (
         <button type="button" class="btn small end" onClick={() => setTool(null)} title={`Leave the tool (${formatChord("Shift+Esc")})`}>
@@ -185,6 +187,66 @@ function ScaleOptions(): JSX.Element {
         }}
       >
         Apply
+      </button>
+    </>
+  );
+}
+
+/** A number box that applies when you press Enter or leave it. */
+function Committed(props: { label: string; value: number; width?: number; title?: string; onCommit: (v: number) => void }): JSX.Element {
+  return (
+    <label class="row" title={props.title}>
+      {props.label}
+      <input
+        class="field mono"
+        style={{ width: `${props.width ?? 44}px` }}
+        value={formatNumber(props.value)}
+        key={props.value}
+        onChange={(e) => {
+          const v = Number((e.currentTarget as HTMLInputElement).value);
+          if (Number.isFinite(v)) props.onCommit(v);
+        }}
+      />
+    </label>
+  );
+}
+
+function SweepOptions(): JSX.Element {
+  const p = S.sweepParams.value;
+  const tr = S.sweepTransform.value;
+  void S.faceSelection.value;
+  const count = SW.sweepResult().length;
+  const angle = (i: number) => (v: number) => {
+    const a = [...tr.angles] as Vec3;
+    a[i] = v;
+    SW.setCapAngles(a);
+  };
+  return (
+    <>
+      <Committed label="Segments" value={p.segments} width={36} onCommit={(v) => SW.setSweepParams({ segments: Math.max(1, Math.min(64, Math.round(v))) })} />
+      <label class="row">
+        Path
+        <select class="field" value={p.path} onChange={(e) => SW.setSweepParams({ path: (e.currentTarget as HTMLSelectElement).value as typeof p.path })}>
+          <option value="arc">Arc</option>
+          <option value="straight">Straight</option>
+          <option value="sbend">S-bend</option>
+        </select>
+      </label>
+      <Committed label="Iterations" value={p.iterations} width={32} onCommit={(v) => SW.setSweepParams({ iterations: Math.max(1, Math.min(32, Math.round(v))) })} />
+      <span class="sep" />
+      <Committed label="Turn Z" value={tr.angles[0]} title="Yaw, degrees (Alt + Left/Right turns 15°)" onCommit={angle(0)} />
+      <Committed label="Y" value={tr.angles[1]} title="Pitch, degrees" onCommit={angle(1)} />
+      <Committed label="X" value={tr.angles[2]} title="Roll, degrees" onCommit={angle(2)} />
+      <Committed label="Scale" value={tr.scale} width={40} onCommit={SW.setCapScale} />
+      <label class="row">
+        <input type="checkbox" checked={p.snapToInteger} onChange={(e) => SW.setSweepParams({ snapToInteger: (e.currentTarget as HTMLInputElement).checked })} />
+        Snap to integers
+      </label>
+      <button type="button" class="btn small" onClick={SW.resetCap} title="Put the cap back on the faces (Esc)">
+        Reset
+      </button>
+      <button type="button" class="btn small primary" disabled={count === 0} onClick={() => SW.applySweep()} title={`Fill the gap (${formatChord("Return")})`}>
+        Sweep{count ? ` ${count}` : ""}
       </button>
     </>
   );
