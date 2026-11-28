@@ -54,7 +54,7 @@ export interface CheckpointData {
 }
 
 export const MAX_MANUAL_CHECKPOINTS = 30;
-export const MAX_AUTO_CHECKPOINTS = 20;
+export const MAX_AUTO_CHECKPOINTS = 60;
 export const AUTO_CHECKPOINT_MS = 10 * 60 * 1000;
 
 export const CHAT_MAX_LENGTH = 500;
@@ -107,6 +107,31 @@ function statsOf(doc: Y.Doc): RoomStats {
     textures: manifest.size,
     textureHashes: [...new Set([...manifest.values()].map((e) => e.hash))],
   };
+}
+
+/**
+ * Which automatic checkpoints to drop so history thins out with age: all of
+ * the last two hours, the newest of each hour for two days, the newest of
+ * each day after that, and never more than MAX_AUTO_CHECKPOINTS.
+ */
+export function thinAutomatic(autos: Array<{ id: string; at: number }>, now: number): string[] {
+  const HOUR = 3_600_000;
+  const bucket = (at: number): string => {
+    const age = now - at;
+    if (age < 2 * HOUR) return `keep:${at}`;
+    if (age < 48 * HOUR) return `h:${Math.floor(at / HOUR)}`;
+    return `d:${Math.floor(at / (24 * HOUR))}`;
+  };
+  const newest = new Map<string, { id: string; at: number }>();
+  for (const c of autos) {
+    const b = bucket(c.at);
+    const cur = newest.get(b);
+    if (!cur || c.at >= cur.at) newest.set(b, c);
+  }
+  const kept = new Set([...newest.values()].map((c) => c.id));
+  const keptSorted = autos.filter((c) => kept.has(c.id)).sort((a, b) => a.at - b.at);
+  for (const c of keptSorted.slice(0, Math.max(0, keptSorted.length - MAX_AUTO_CHECKPOINTS))) kept.delete(c.id);
+  return autos.filter((c) => !kept.has(c.id)).map((c) => c.id);
 }
 
 export interface ConnInfo {
@@ -574,9 +599,8 @@ export class RoomManager {
     };
     list.push(info);
 
-    // Keep only the newest automatic ones.
-    const autos = list.filter((c) => c.auto);
-    for (const old of autos.slice(0, Math.max(0, autos.length - MAX_AUTO_CHECKPOINTS))) this.removeCheckpoint(room, old.id);
+    // Thin out the automatic ones as they age.
+    for (const old of thinAutomatic(list.filter((c) => c.auto), info.at)) this.removeCheckpoint(room, old);
     this.scheduleSave(room);
     return info;
   }
