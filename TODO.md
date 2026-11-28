@@ -10,7 +10,6 @@ systemd unit, Caddy and nginx examples, backup script, CI, idle rooms
 unloaded from memory, load test (see docs/DEPLOY.md). Still open:
 
 - Try it on a real small VPS (the load numbers are from a dev container).
-- A smaller in-memory form for big maps (about 27 KB per brush in Yjs today).
 
 ## Editor completeness
 
@@ -46,11 +45,14 @@ Done: admins can feature public maps (listed first, with a badge). Idea: tags.
 
 ## Performance
 
-- Edits on a 3,000-brush map rebuild in about 50 ms (software GL): reading
-  the shared map and brush geometry are cached per brush; the GPU buffers are
-  still rebuilt whole. Next: per-layer/texture batches that only change when
-  their brushes do (10,000 brushes: about 90 ms per edit, mostly copying
-  vertex arrays), and a test with several editors on a large map.
+Done: the scene is batched by layer, texture and 1024-unit region, and each
+batch is fingerprinted by the (unchanged, frozen) brush objects in it, so an
+edit refills and re-uploads only the batches it touched. An edit on a
+10,000-brush map now rebuilds in about 40 ms (software GL; it was 90 ms).
+Still open:
+
+- A smaller in-memory form for big maps on the server (about 27 KB per brush in Yjs today).
+- A test with several editors on a large map.
 
 ## Format and compatibility
 

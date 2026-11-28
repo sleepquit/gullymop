@@ -30,6 +30,9 @@ import {
  * becomes one draw call.
  */
 
+/** Side of the regions of space that batches are split into. */
+const REGION = 1024;
+
 /** Faces with vertices beyond this are treated as unbounded and not drawn. */
 const DRAW_LIMIT = 1e5;
 
@@ -129,6 +132,55 @@ interface Accumulator {
   owners: OwnerRef[];
 }
 
+/**
+ * A batch (or a layer's edges) while the scene is collected: what goes in it
+ * is recorded as a fingerprint plus the work to fill it, and the work is only
+ * done when the fingerprint differs from the last build. Brush objects stay
+ * the same object while unchanged, so after an edit only the batches that
+ * hold changed brushes are refilled, and the viewer keeps the GPU buffers of
+ * the rest.
+ */
+interface Pending<T> {
+  h1: number;
+  h2: number;
+  n: number;
+  work: Array<(into: T) => void>;
+}
+
+const newPending = <T,>(): Pending<T> => ({ h1: 0x811c9dc5, h2: 0x2545f491, n: 0, work: [] });
+
+function mix(p: { h1: number; h2: number; n: number }, v: number): void {
+  p.h1 = Math.imul(p.h1 ^ v, 0x01000193) >>> 0;
+  p.h2 = (Math.imul(p.h2 ^ (v >>> 16), 0x5bd1e995) + (v & 0xffff)) >>> 0;
+  p.n++;
+}
+
+const fingerprint = (p: { h1: number; h2: number; n: number }): string => `${p.h1.toString(36)}.${p.h2.toString(36)}.${p.n}`;
+
+const serials = new WeakMap<object, number>();
+let nextSerial = 1;
+/**
+ * A number for each brush object, stable while the object lives. Only frozen
+ * objects (the shared map's reader hands those out) can be trusted not to
+ * change in place; anything else gets a new number every time.
+ */
+function serialOf(o: object): number {
+  if (!Object.isFrozen(o)) return nextSerial++;
+  let n = serials.get(o);
+  if (n === undefined) serials.set(o, (n = nextSerial++));
+  return n;
+}
+
+function stringHash(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+/** Last build's batches and edges, by layer and texture, with their fingerprints. */
+const batchCache = new Map<string, { print: string; batch: TextureBatch }>();
+const edgeCache = new Map<string, { print: string; edges: Float32Array }>();
+
 function isHelperEntity(type: string | undefined): boolean {
   return type === "_tb_layer" || type === "_tb_group";
 }
@@ -139,12 +191,14 @@ function parseOrigin(value: string | undefined): Vec3 | null {
   return n.length >= 3 && n.slice(0, 3).every(Number.isFinite) ? [n[0]!, n[1]!, n[2]!] : null;
 }
 
+/** Grows bounds to take in a point: a new box for null, else the same box, changed in place. */
 function grow(bounds: Bounds | null, p: Vec3): Bounds {
-  if (!bounds) return { min: [...p], max: [...p] };
-  return {
-    min: [Math.min(bounds.min[0], p[0]), Math.min(bounds.min[1], p[1]), Math.min(bounds.min[2], p[2])],
-    max: [Math.max(bounds.max[0], p[0]), Math.max(bounds.max[1], p[1]), Math.max(bounds.max[2], p[2])],
-  };
+  if (!bounds) return { min: [p[0], p[1], p[2]], max: [p[0], p[1], p[2]] };
+  for (let k = 0; k < 3; k++) {
+    if (p[k]! < bounds.min[k]!) bounds.min[k] = p[k]!;
+    if (p[k]! > bounds.max[k]!) bounds.max[k] = p[k]!;
+  }
+  return bounds;
 }
 
 export function buildScene(input: BuildInput): BuiltScene {
@@ -152,8 +206,13 @@ export function buildScene(input: BuildInput): BuiltScene {
   const defaultColor = input.defaultColor ?? [0.6, 0.6, 0.6];
   const { layers, entityLayer } = resolveTbLayers(doc);
 
-  const acc = new Map<string, Map<string, Accumulator>>();
-  const edgeAcc = new Map<string, number[]>();
+  const acc = new Map<string, Map<string, Pending<Accumulator>>>();
+  const edgeAcc = new Map<string, Pending<number[]>>();
+  const edgesFor = (layerId: string): Pending<number[]> => {
+    let e = edgeAcc.get(layerId);
+    if (!e) edgeAcc.set(layerId, (e = newPending()));
+    return e;
+  };
   const layerOf = new Map<string, string>();
   const hidden = input.hidden;
   const objectBounds = new Map<string, Bounds>();
@@ -170,19 +229,26 @@ export function buildScene(input: BuildInput): BuiltScene {
   let bounds: Bounds | null = null;
   const entityBounds = new Map<number, Bounds>();
   const growEntity = (index: number, p: Vec3): void => {
-    entityBounds.set(index, grow(entityBounds.get(index) ?? null, p));
+    const b = entityBounds.get(index);
+    if (b) grow(b, p);
+    else entityBounds.set(index, grow(null, p));
   };
 
-  const batchFor = (layerId: string, texture: string): Accumulator => {
+  // Batches are per layer, texture and region of space, so an edit only
+  // refills the batches near it (a texture used all over the map is not one
+  // huge batch). A brush goes in the region of its center.
+  const batchFor = (layerId: string, texture: string, cell: string): Pending<Accumulator> => {
     let perLayer = acc.get(layerId);
     if (!perLayer) acc.set(layerId, (perLayer = new Map()));
-    let a = perLayer.get(texture);
-    if (!a) perLayer.set(texture, (a = { positions: [], normals: [], uvs: [], owners: [] }));
+    const key = `${texture}\u0000${cell}`;
+    let a = perLayer.get(key);
+    if (!a) perLayer.set(key, (a = newPending()));
     return a;
   };
 
   doc.entities.forEach((entity, entityIndex) => {
     const type = getProperty(entity, "_tb_type");
+    const entityKey = stringHash(entity.id);
     const name = classname(entity) ?? "(no classname)";
     const layerId = entityLayer[entityIndex]!;
     layerOf.set(entity.id, layerId);
@@ -197,28 +263,37 @@ export function buildScene(input: BuildInput): BuiltScene {
         const work = opaqueWork(prim);
         if (!work) return;
         const owner: OwnerRef = { entityId: entity.id, brushId: prim.id, faceId: "" };
+        const primKey = serialOf(prim);
         for (const part of work.parts) {
-          const a = batchFor(layerId, part.texture);
-          for (let i = 0; i < part.positions.length; i++) a.positions.push(part.positions[i]!);
-          for (let i = 0; i < part.normals.length; i++) a.normals.push(part.normals[i]!);
-          for (let i = 0; i < part.uvs.length; i++) a.uvs.push(part.uvs[i]!);
-          for (let i = 0; i < part.positions.length / 9; i++) a.owners.push(owner);
+          const p = batchFor(layerId, part.texture, cellOf(work.bounds));
+          mix(p, primKey);
+          mix(p, entityKey);
+          p.work.push((a) => {
+            for (let i = 0; i < part.positions.length; i++) a.positions.push(part.positions[i]!);
+            for (let i = 0; i < part.normals.length; i++) a.normals.push(part.normals[i]!);
+            for (let i = 0; i < part.uvs.length; i++) a.uvs.push(part.uvs[i]!);
+            for (let i = 0; i < part.positions.length / 9; i++) a.owners.push(owner);
+          });
           stats.triangles += part.positions.length / 9;
         }
         if (work.bounds) {
           bounds = grow(grow(bounds, work.bounds.min), work.bounds.max);
           growEntity(entityIndex, work.bounds.min);
           growEntity(entityIndex, work.bounds.max);
-          objectBounds.set(prim.id, work.bounds);
+          objectBounds.set(prim.id, { min: [...work.bounds.min], max: [...work.bounds.max] });
         }
-        let edges = edgeAcc.get(layerId);
-        if (!edges) edgeAcc.set(layerId, (edges = []));
-        for (let i = 0; i < work.edges.length; i++) edges.push(work.edges[i]!);
+        const pe = edgesFor(layerId);
+        mix(pe, primKey);
+        pe.work.push((into) => {
+          for (let i = 0; i < work.edges.length; i++) into.push(work.edges[i]!);
+        });
         return;
       }
       stats.brushes++;
       stats.faces += prim.faces.length;
-      const { geometry, edgeList } = brushWork(prim);
+      const work = brushWork(prim);
+      const { geometry, edgeList } = work;
+      const primKey = serialOf(prim);
 
       geometry.faces.forEach((fg, faceIndex) => {
         const face = prim.faces[faceIndex]!;
@@ -228,41 +303,48 @@ export function buildScene(input: BuildInput): BuiltScene {
           return;
         }
         const size = sizeOf(face.texture);
-        const a = batchFor(layerId, face.texture);
-        const owner: OwnerRef = { entityId: entity.id, brushId: prim.id, faceId: face.id };
-        const uv = fg.vertices.map((v) => {
-          const [s, t] = faceTexCoords(face, plane.normal, v, size);
-          // Map `t` grows downward; with flipped image uploads that is -v.
-          return [s, -t] as const;
+        const p = batchFor(layerId, face.texture, work.cell);
+        mix(p, primKey);
+        mix(p, faceIndex);
+        mix(p, entityKey);
+        mix(p, (size.width << 16) ^ size.height);
+        stats.triangles += fg.vertices.length - 2;
+        p.work.push((a) => {
+          const owner: OwnerRef = { entityId: entity.id, brushId: prim.id, faceId: face.id };
+          const uv = fg.vertices.map((v) => {
+            const [s, t] = faceTexCoords(face, plane.normal, v, size);
+            // Map `t` grows downward; with flipped image uploads that is -v.
+            return [s, -t] as const;
+          });
+          const push = (i: number): void => {
+            const v = fg.vertices[i]!;
+            a.positions.push(v[0], v[1], v[2]);
+            a.normals.push(plane.normal[0], plane.normal[1], plane.normal[2]);
+            a.uvs.push(uv[i]![0], uv[i]![1]);
+          };
+          for (let i = 1; i < fg.vertices.length - 1; i++) {
+            push(0);
+            push(i);
+            push(i + 1);
+            a.owners.push(owner);
+          }
         });
-        const push = (i: number): void => {
-          const v = fg.vertices[i]!;
-          a.positions.push(v[0], v[1], v[2]);
-          a.normals.push(plane.normal[0], plane.normal[1], plane.normal[2]);
-          a.uvs.push(uv[i]![0], uv[i]![1]);
-        };
-        for (let i = 1; i < fg.vertices.length - 1; i++) {
-          push(0);
-          push(i);
-          push(i + 1);
-          a.owners.push(owner);
-          stats.triangles++;
-        }
       });
 
-      let brushBounds: Bounds | null = null;
-      for (const v of geometry.vertices) {
-        if (Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) <= DRAW_LIMIT) {
-          bounds = grow(bounds, v);
-          brushBounds = grow(brushBounds, v);
-          growEntity(entityIndex, v);
-        }
+      const brushBounds = work.bounds;
+      if (brushBounds) {
+        bounds = grow(grow(bounds, brushBounds.min), brushBounds.max);
+        growEntity(entityIndex, brushBounds.min);
+        growEntity(entityIndex, brushBounds.max);
+        // A copy: callers may change what they get, the cache must not change.
+        objectBounds.set(prim.id, { min: [...brushBounds.min], max: [...brushBounds.max] });
       }
-      if (brushBounds) objectBounds.set(prim.id, brushBounds);
 
-      let edges = edgeAcc.get(layerId);
-      if (!edges) edgeAcc.set(layerId, (edges = []));
-      for (let i = 0; i < edgeList.length; i++) edges.push(edgeList[i]!);
+      const pe = edgesFor(layerId);
+      mix(pe, primKey);
+      pe.work.push((into) => {
+        for (let i = 0; i < edgeList.length; i++) into.push(edgeList[i]!);
+      });
 
       if (!geometry.valid) {
         stats.invalidBrushes++;
@@ -318,21 +400,48 @@ export function buildScene(input: BuildInput): BuiltScene {
   });
 
   const batches = new Map<string, TextureBatch[]>();
+  const seenBatches = new Set<string>();
   for (const [layerId, perTexture] of acc) {
     batches.set(
       layerId,
-      [...perTexture].map(([texture, a]) => ({
-        texture,
-        positions: new Float32Array(a.positions),
-        normals: new Float32Array(a.normals),
-        uvs: new Float32Array(a.uvs),
-        owners: a.owners,
-      })),
+      [...perTexture].map(([textureAndCell, pending]) => {
+        const texture = textureAndCell.slice(0, textureAndCell.indexOf("\u0000"));
+        const key = `${layerId}\u0000${textureAndCell}`;
+        seenBatches.add(key);
+        const print = fingerprint(pending);
+        const hit = batchCache.get(key);
+        if (hit && hit.print === print) return hit.batch;
+        const a: Accumulator = { positions: [], normals: [], uvs: [], owners: [] };
+        for (const w of pending.work) w(a);
+        const batch: TextureBatch = {
+          texture,
+          positions: new Float32Array(a.positions),
+          normals: new Float32Array(a.normals),
+          uvs: new Float32Array(a.uvs),
+          owners: a.owners,
+        };
+        batchCache.set(key, { print, batch });
+        return batch;
+      }),
     );
   }
+  for (const key of [...batchCache.keys()]) if (!seenBatches.has(key)) batchCache.delete(key);
 
   const edges = new Map<string, Float32Array>();
-  for (const [layerId, list] of edgeAcc) edges.set(layerId, new Float32Array(list));
+  for (const [layerId, pending] of edgeAcc) {
+    const print = fingerprint(pending);
+    const hit = edgeCache.get(layerId);
+    if (hit && hit.print === print) {
+      edges.set(layerId, hit.edges);
+      continue;
+    }
+    const list: number[] = [];
+    for (const w of pending.work) w(list);
+    const arr = new Float32Array(list);
+    edgeCache.set(layerId, { print, edges: arr });
+    edges.set(layerId, arr);
+  }
+  for (const key of [...edgeCache.keys()]) if (!edgeAcc.has(key)) edgeCache.delete(key);
 
   return { layers, batches, points, problems, bounds, entityBounds, objectBounds, edges, layerOf, stats };
 }
@@ -418,8 +527,20 @@ function boundsOf(xyz: number[]): Bounds | null {
  * hands back the same (frozen) object for brushes that did not change, so
  * a rebuild after an edit only works out the brushes that did.
  */
-const brushCache = new WeakMap<object, { geometry: ReturnType<typeof computeBrushGeometry>; edgeList: number[] }>();
-function brushWork(prim: Parameters<typeof computeBrushGeometry>[0]): { geometry: ReturnType<typeof computeBrushGeometry>; edgeList: number[] } {
+interface BrushWork {
+  geometry: ReturnType<typeof computeBrushGeometry>;
+  edgeList: number[];
+  /** Bounds of the drawable vertices. */
+  bounds: Bounds | null;
+  /** Region of space its faces are batched in. */
+  cell: string;
+}
+
+function cellOf(b: Bounds | null): string {
+  return b ? `${Math.floor((b.min[0] + b.max[0]) / 2 / REGION)},${Math.floor((b.min[1] + b.max[1]) / 2 / REGION)},${Math.floor((b.min[2] + b.max[2]) / 2 / REGION)}` : "";
+}
+const brushCache = new WeakMap<object, BrushWork>();
+function brushWork(prim: Parameters<typeof computeBrushGeometry>[0]): BrushWork {
   const hit = brushCache.get(prim);
   if (hit) return hit;
   const geometry = computeBrushGeometry(prim);
@@ -440,7 +561,9 @@ function brushWork(prim: Parameters<typeof computeBrushGeometry>[0]): { geometry
       edgeList.push(a[0], a[1], a[2], b[0], b[1], b[2]);
     }
   }
-  const out = { geometry, edgeList };
+  let bounds: Bounds | null = null;
+  for (const v of geometry.vertices) if (Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) <= DRAW_LIMIT) bounds = grow(bounds, v);
+  const out = { geometry, edgeList, bounds, cell: cellOf(bounds) };
   // Only frozen brushes cannot change under the cache.
   if (Object.isFrozen(prim)) brushCache.set(prim, out);
   return out;

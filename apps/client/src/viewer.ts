@@ -337,6 +337,8 @@ export class MapViewer {
   private ghosts = new Map<string, Ghost>();
   private layerGroups = new Map<string, THREE.Group>();
   private materials: Array<THREE.MeshLambertMaterial | THREE.MeshBasicMaterial> = [];
+  /** GPU buffers of the current batches and edges, by their (reused) arrays. */
+  private geometryCache = new Map<Float32Array, THREE.BufferGeometry>();
   private disposables: Array<{ dispose(): void }> = [];
   private preview: THREE.Group | null = null;
   private wireframe = false;
@@ -813,14 +815,26 @@ export class MapViewer {
       return g;
     };
 
+    // GPU buffers are kept for batches the scene builder handed back unchanged
+    // (the same arrays), so an edit only uploads the batches it touched.
+    const previous = this.geometryCache;
+    const next = new Map<Float32Array, THREE.BufferGeometry>();
+    const geometryOf = (key: Float32Array, make: () => THREE.BufferGeometry): THREE.BufferGeometry => {
+      let g = next.get(key) ?? previous.get(key);
+      if (!g) g = make();
+      next.set(key, g);
+      return g;
+    };
     for (const [layerId, batches] of built.batches) {
       const group = groupFor(layerId);
       for (const batch of batches) {
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute("position", new THREE.BufferAttribute(batch.positions, 3));
-        geometry.setAttribute("normal", new THREE.BufferAttribute(batch.normals, 3));
-        geometry.setAttribute("uv", new THREE.BufferAttribute(batch.uvs, 2));
-        this.disposables.push(geometry);
+        const geometry = geometryOf(batch.positions, () => {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute("position", new THREE.BufferAttribute(batch.positions, 3));
+          g.setAttribute("normal", new THREE.BufferAttribute(batch.normals, 3));
+          g.setAttribute("uv", new THREE.BufferAttribute(batch.uvs, 2));
+          return g;
+        });
         const mesh = new THREE.Mesh(geometry, material(batch.texture));
         mesh.userData["owners"] = batch.owners;
         mesh.layers.set(L3D);
@@ -834,9 +848,11 @@ export class MapViewer {
     this.disposables.push(edge2d, edge3d);
     for (const [layerId, segments] of built.edges) {
       if (segments.length === 0) continue;
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.BufferAttribute(segments, 3));
-      this.disposables.push(geometry);
+      const geometry = geometryOf(segments, () => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(segments, 3));
+        return g;
+      });
       const lines2d = new THREE.LineSegments(geometry, edge2d);
       lines2d.layers.set(L2D);
       lines2d.raycast = () => undefined;
@@ -845,6 +861,9 @@ export class MapViewer {
       lines3d.raycast = () => undefined;
       groupFor(layerId).add(lines2d, lines3d);
     }
+
+    for (const [key, g] of previous) if (!next.has(key)) g.dispose();
+    this.geometryCache = next;
 
     const edgeMaterials = new Map<string, THREE.LineBasicMaterial>();
     for (const p of built.points) {
@@ -920,6 +939,8 @@ export class MapViewer {
   clear(): void {
     this.invalidate();
     this.clearContent();
+    for (const g of this.geometryCache.values()) g.dispose();
+    this.geometryCache.clear();
     this.sceneSize = 1000;
   }
 
