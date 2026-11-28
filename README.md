@@ -5,7 +5,9 @@ in [TrenchBroom](https://trenchbroom.github.io/). Think "Google Sheets for
 TrenchBroom": several people in one room, editing the same map at once, with
 the `.map` file as the format you can always take away.
 
-> Status: early. Only the `.map` parser/serializer exists so far.
+> Status: early. The `mapcore` library can read and write `.map` files, compute
+> brush geometry and texture coordinates, and read FGD and `GameConfig.cfg`
+> files. There is no editor, viewer or server yet.
 
 ## Goals
 
@@ -26,7 +28,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design decisions so far.
 
 | Path | What |
 |---|---|
-| `packages/mapcore` | `.map` model, parser and serializer (TypeScript) |
+| `packages/mapcore` | `.map` model, parser and serializer, brush geometry, FGD and `GameConfig.cfg` readers (TypeScript) |
 | `apps/server` | *(planned)* room server: sync, persistence, chat, admin |
 | `apps/client` | *(planned)* browser editor |
 

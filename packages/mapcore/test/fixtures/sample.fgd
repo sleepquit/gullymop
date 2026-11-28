@@ -1,0 +1,63 @@
+// Sample FGD exercising the common syntax.
+@mapsize(-4096, 4096)
+
+@BaseClass = Targetname
+[
+	targetname(target_source) : "Name"
+]
+
+@BaseClass base(Targetname) color(0 128 204) = Targeted
+[
+	target(target_destination) : "Target" : : "Entity to trigger"
+	delay(float) : "Delay" : "0.5"
+]
+
+@BaseClass size(-8 -8 -8, 8 8 8) = Lit
+[
+	light(integer) : "Brightness" : 300
+	_color(color255) : "Color" : "255 255 255"
+]
+
+@PointClass base(Targeted, Lit) color(255 255 0) size(-16 -16 0, 16 16 56) studio("models/lamp.mdl") = lamp : "A lamp"
+[
+	delay(float) : "Delay override" : "2"
+	style(choices) : "Style" : 0 =
+	[
+		0 : "Normal"
+		1 : "Flicker"
+		2 : "Slow pulse" : : "pulses slowly"
+	]
+	spawnflags(flags) =
+	[
+		1 : "Start off" : 0
+		2 : "Fade in" : 1
+	]
+	notes(string) readonly : "Notes" : : "This is a long " +
+		"description split over lines."
+	input TurnOn(void) : "Turns the lamp on"
+	output OnTurnedOn(void) : "Fired when on"
+]
+
+@PointClass base(Targetname) = info_player_start : "Player start"
+[
+	angle(integer) : "Facing" : 0
+]
+
+@SolidClass base(Targetname) color(0.5 0.25 1.0) = func_door : "A door"
+[
+	speed(integer) : "Speed" : 100
+	// a comment inside a class body
+	sounds(choices) : "Sounds" : "door1" =
+	[
+		"door1" : "Creak"
+		"door2" : "Slide"
+	]
+]
+
+@AutoVisGroup = "Lights"
+[
+	"Lamps"
+	[
+		"lamp"
+	]
+]
