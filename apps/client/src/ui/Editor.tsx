@@ -2,7 +2,7 @@ import type { JSX } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { setTabSide, ui } from "../app/actions";
 import { openContextMenu } from "./ContextMenu";
-import { addEntries, backToLobby, uploadTextures } from "../app/controller";
+import { addEntries, backToLobby, dropEntries, uploadTextures } from "../app/controller";
 import * as S from "../app/store";
 import { entriesFromFileList } from "../vfs";
 import { InfoBar } from "./InfoBar";
@@ -34,6 +34,25 @@ export function Editor(): JSX.Element {
     ui.uploadTextures = () => textureInput.current?.click();
   }, []);
   useEffect(() => localStorage.setItem("gullymop.inspectorWidth", String(inspectorWidth)), [inspectorWidth]);
+  // Files dropped anywhere in the editor (not only on the views) are added, and the
+  // browser never navigates away to show a dropped file.
+  useEffect(() => {
+    const isFiles = (e: DragEvent): boolean => [...(e.dataTransfer?.types ?? [])].includes("Files");
+    const over = (e: DragEvent): void => {
+      if (isFiles(e)) e.preventDefault();
+    };
+    const drop = (e: DragEvent): void => {
+      if (e.defaultPrevented || !isFiles(e) || !e.dataTransfer) return;
+      e.preventDefault();
+      void dropEntries(e.dataTransfer);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
   useEffect(() => localStorage.setItem("gullymop.infoHeight", String(infoHeight)), [infoHeight]);
   useEffect(() => localStorage.setItem("gullymop.leftWidth", String(leftWidth)), [leftWidth]);
 

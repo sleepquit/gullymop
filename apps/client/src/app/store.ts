@@ -243,6 +243,8 @@ export const contextMenu = signal<{ x: number; y: number; items: ContextMenuItem
 
 /** UI dialogs. */
 export const dialog = signal<null | "shortcuts" | "about" | "preferences" | "replaceTexture" | "report">(null);
+/** Files dropped (or opened) while in a room: what to offer to do with them. */
+export const dropOffer = signal<{ maps: string[]; images: number } | null>(null);
 /** The room the Report dialog is about. */
 export const reportTarget = signal<{ id: string; name: string } | null>(null);
 /** A one-line text prompt (rename layer or group, new layer name). */

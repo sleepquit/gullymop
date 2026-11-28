@@ -8,6 +8,8 @@ import { collectTextureNames } from "../meshbuild";
 import { Preferences } from "./Preferences";
 import { Dialog } from "./widgets";
 import { reportRoom } from "../api";
+import * as C from "../app/controller";
+import { basename } from "../vfs";
 
 const MOUSE: Array<[string, string]> = [
   ["Select", "Left click (Ctrl adds or removes; click empty space to deselect)"],
@@ -131,6 +133,7 @@ function ReplaceTextureDialog(props: { onClose: () => void }): JSX.Element {
 export function Dialogs(): JSX.Element | null {
   const d = S.dialog.value;
   if (S.prompt.value) return <PromptDialog key={`${S.prompt.value.title}:${S.prompt.value.value}`} />;
+  if (S.dropOffer.value) return <DropOfferDialog />;
   const close = (): void => {
     S.dialog.value = null;
   };
@@ -276,6 +279,65 @@ function ReportDialog(): JSX.Element | null {
           {state !== "idle" && state !== "sending" ? <p class="error">{state}</p> : null}
         </>
       )}
+    </Dialog>
+  );
+}
+
+/** After files are dropped in a room: share the textures, and what to do with a map. */
+function DropOfferDialog(): JSX.Element | null {
+  const offer = S.dropOffer.value;
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  if (!offer) return null;
+  const close = (): void => {
+    S.dropOffer.value = null;
+  };
+  const map = offer.maps[0];
+  const used = S.currentDoc.value ? collectTextureNames(S.currentDoc.value).filter((n) => !n.startsWith("__")).length : 0;
+  return (
+    <Dialog
+      title="Files added"
+      onClose={close}
+      width={440}
+      buttons={
+        <button type="button" class="btn" onClick={close}>
+          Just for me
+        </button>
+      }
+    >
+      <p>
+        You now see {offer.images > 0 ? "these textures" : "this map's files"} yourself. Others in the room only see what is uploaded.
+      </p>
+      {offer.images > 0 ? (
+        <>
+          <p class="sub">Textures</p>
+          <div class="row wrap">
+            <button type="button" class="btn primary" data-autofocus onClick={() => void C.shareDroppedTextures(false)} title="Upload the dropped textures this map uses">
+              Upload the ones this map uses{used ? ` (up to ${used})` : ""}
+            </button>
+            <button type="button" class="btn" onClick={() => void C.shareDroppedTextures(true)} title="A room holds up to 500 textures and 64 MB">
+              Upload all {offer.images}
+            </button>
+          </div>
+        </>
+      ) : null}
+      {map ? (
+        <>
+          <p class="sub">Map: {basename(map)}</p>
+          <div class="row wrap">
+            <button
+              type="button"
+              class={`btn${confirmReplace ? " danger" : ""}`}
+              title="Make this room's map the dropped one, for everyone. A checkpoint of the current map is saved first, and Ctrl+Z undoes it."
+              onClick={() => (confirmReplace ? void C.replaceRoomMap(map) : setConfirmReplace(true))}
+            >
+              {confirmReplace ? "Click again to replace it for everyone" : "Replace this room's map"}
+            </button>
+            <button type="button" class="btn" title="Leave this room and start a new one with the dropped map" onClick={() => void C.newRoomFromFile(map)}>
+              Start a new room with it
+            </button>
+          </div>
+        </>
+      ) : null}
     </Dialog>
   );
 }

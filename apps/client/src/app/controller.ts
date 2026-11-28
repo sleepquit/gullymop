@@ -375,12 +375,79 @@ export async function addEntries(entries: VFile[]): Promise<void> {
   }
   await refreshResources();
   if (S.session.value) {
-    // In a room the folder only adds textures and game files; the map stays the room's.
+    // In a room the folder adds textures and game files for you; then offer to share
+    // the textures and to do something with a dropped map.
     firstRoomBuild = false;
     textures.reset();
     queueRebuild();
+    const images = entries.filter((e) => /\.(png|jpe?g|webp|tga|bmp|wal)$/i.test(e.path)).length + (await countWadTextures(entries));
+    const droppedMaps = entries.filter((e) => /\.map$/i.test(e.path)).map((e) => e.path);
+    if (S.canEdit.value && (droppedMaps.length > 0 || images > 0)) S.dropOffer.value = { maps: droppedMaps, images };
   } else {
     await refreshMap();
+  }
+}
+
+async function countWadTextures(entries: VFile[]): Promise<number> {
+  return entries.some((e) => /\.wad$/i.test(e.path)) ? textures.localNames().length : 0;
+}
+
+/** Drop offer: upload your textures to the room (only those the map uses, or all of them). */
+export async function shareDroppedTextures(all: boolean): Promise<void> {
+  S.dropOffer.value = null;
+  const doc = S.currentDoc.value;
+  const used = doc ? new Set(collectTextureNames(doc).map((n) => n.toLowerCase())) : new Set<string>();
+  const files = (await textures.localUploads(all ? undefined : used)).filter((f) => !textures.hasRemote(f.name));
+  if (files.length === 0) {
+    S.notify("info", all ? "Nothing to upload: those textures are already in the room." : "Nothing to upload: the textures this map uses are already in the room or not in what you dropped.");
+    return;
+  }
+  await uploadTextures(files);
+}
+
+/** Drop offer: make the room's map the dropped one (saving a checkpoint first; Ctrl+Z undoes it). */
+export async function replaceRoomMap(path: string): Promise<void> {
+  S.dropOffer.value = null;
+  const session = S.session.value;
+  if (!session || !S.canEdit.value) return;
+  let map: MapDoc;
+  try {
+    map = parseMap(await vfs.readText(path));
+  } catch (e) {
+    S.notify("error", `${basename(path)}: ${errorText(e)}`);
+    return;
+  }
+  const current = session.mapDoc();
+  if (map.format !== current.format) {
+    S.notify("warn", `${basename(path)} is in ${map.format === "valve" ? "Valve 220" : "Standard"} format and this room is ${current.format === "valve" ? "Valve 220" : "Standard"}; start a new room with it instead.`);
+    return;
+  }
+  try {
+    await session.createCheckpoint(`Before opening ${basename(path)}`.slice(0, 60));
+  } catch (e) {
+    S.notify("error", `Could not save a safety checkpoint, so nothing was changed: ${errorText(e)}`);
+    return;
+  }
+  const dup = describeDuplicateKeys(map);
+  if (dup) S.logMessage("warn", dup);
+  // The room keeps its worldspawn entity (it can't be removed); the file's takes its place.
+  const roomWorld = current.entities.find((e) => getProperty(e, "classname") === "worldspawn");
+  const fileWorld = map.entities.find((e) => getProperty(e, "classname") === "worldspawn");
+  if (roomWorld && fileWorld) fileWorld.id = roomWorld.id;
+  restoring((doc) => restoreAll(doc, map));
+  void refreshCheckpoints();
+  S.notify("info", `The room now has ${basename(path)}. A checkpoint of the previous map was saved.`);
+}
+
+/** Drop offer: start a new room with the dropped map (you leave this one). */
+export async function newRoomFromFile(path: string): Promise<void> {
+  S.dropOffer.value = null;
+  try {
+    const text = await vfs.readText(path);
+    parseMap(text); // fail early on a broken file
+    await startRoom({ name: basename(path).replace(/\.map$/i, ""), mapText: text });
+  } catch (e) {
+    S.notify("error", `${basename(path)}: ${errorText(e)}`);
   }
 }
 

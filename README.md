@@ -261,7 +261,12 @@ configuration names a worldspawn key for texture packages (`wad` for Quake),
 textures come from the WADs the map lists first. Missing textures show as colored
 placeholders with their name.
 
-In a room, the Room tab's **Room textures → Upload…** adds images for everyone (up to 4 MB
+Dropping a folder or files anywhere on the editor while in a room adds them
+for you and then offers to upload the textures (the ones the map uses, or all)
+and, for a dropped `.map`, to replace the room's map (a checkpoint is saved
+first) or start a new room with it. BMP and WAL images go up as PNG.
+
+In a room, the Room tab's **Room textures → Upload…** also adds images for everyone (up to 4 MB
 each, 500 per room, 64 MB total; the file name becomes the texture name).
 *Apply* puts one on the selected brushes. Uploading under an existing name, or
 *Replace*, swaps it for everyone at once. *Share mine* uploads the textures

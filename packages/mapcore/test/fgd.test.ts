@@ -181,3 +181,16 @@ describe("errors", () => {
     expect(() => parseFgd('@PointClass = a : "oops [ ]')).toThrow(FgdSyntaxError);
   });
 });
+
+describe("empty choice values", () => {
+  it("accepts a quoted empty value", () => {
+    const fgd = parseFgd('@SolidClass = worldspawn [ mood(choices) : "Mood" = [ "" : "(the level\'s own)" "night" : "Night" ] ]');
+    expect(fgd.entities[0]!.properties[0]!.options?.map((c) => c.value)).toEqual(["", "night"]);
+  });
+  it("reads a real game's FGD", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const fgd = parseFgd(readFileSync(join(__dirname, "fixtures/nxme.fgd"), "utf8"));
+    expect(fgd.entities.find((e) => e.classname === "func_traffic")).toBeDefined();
+  });
+});

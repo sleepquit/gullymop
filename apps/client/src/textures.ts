@@ -21,7 +21,7 @@ export interface LoadedTexture {
   placeholder: boolean;
 }
 
-const IMAGE_EXT = /\.(png|jpe?g|webp|tga|wal)$/i;
+const IMAGE_EXT = /\.(png|jpe?g|webp|tga|bmp|wal)$/i;
 /** Size assumed for placeholders, so Valve UV math has something to work with. */
 const PLACEHOLDER_SIZE = 64;
 
@@ -310,6 +310,21 @@ export class TextureLibrary {
     this.names = [...names].sort();
   }
 
+  /**
+   * Your own images, as files ready to upload under the name a map uses
+   * (the path below the textures folder). Formats the server does not take
+   * (BMP, WAL) come back as PNG.
+   */
+  async localUploads(onlyNames?: Set<string>): Promise<Array<{ file: File; name: string }>> {
+    const out: Array<{ file: File; name: string }> = [];
+    for (const name of this.names) {
+      if (onlyNames && !onlyNames.has(name)) continue;
+      const file = await this.uploadableFileFor(name);
+      if (file) out.push({ file, name });
+    }
+    return out;
+  }
+
   /** Names of the images in the local folder. */
   localNames(): string[] {
     return this.names;
@@ -413,6 +428,19 @@ export class TextureLibrary {
     const entry = this.lookup(name);
     if (entry) {
       const file = await readVFile(entry);
+      if (/\.bmp$/i.test(entry.path)) {
+        try {
+          const bmp = await createImageBitmap(file);
+          const canvas = document.createElement("canvas");
+          canvas.width = bmp.width;
+          canvas.height = bmp.height;
+          canvas.getContext("2d")!.drawImage(bmp, 0, 0);
+          const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+          return blob ? new File([blob], `${name.replace(/[^A-Za-z0-9_\-.]/g, "_")}.png`, { type: "image/png" }) : undefined;
+        } catch {
+          return undefined;
+        }
+      }
       if (!/\.wal$/i.test(entry.path)) return file;
       const img = decodeWal(await file.arrayBuffer(), this.q2Palette ?? grayPalette());
       return img ? rgbaToPng(img, name) : undefined;

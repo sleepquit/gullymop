@@ -243,8 +243,10 @@ function parseOptions(c: Cursor): ChoiceOption[] {
       return options;
     }
     if (c.eof) c.fail("unterminated option list");
-    const value = c.peek() === '"' ? c.string() : c.bare();
-    if (value === "") c.fail("expected an option value");
+    // A quoted value may be empty ("" : "(none)"); a bare one may not.
+    const quoted = c.peek() === '"';
+    const value = quoted ? c.string() : c.bare();
+    if (value === "" && !quoted) c.fail("expected an option value");
     const parts: string[] = [];
     c.skip();
     while (c.peek() === ":") {

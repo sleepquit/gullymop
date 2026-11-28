@@ -1,0 +1,426 @@
+@BaseClass size(-8 -8 -8, 8 8 8) color(204 204 204) = Phong
+[
+	_phong(choices) : "Phong shading" : 0 = 
+	[
+		0 : "Disabled"
+		1 : "Smooth shading"
+	]
+	_phong_angle(float) : "Phong smoothing angle" : "89.0"
+]
+
+@BaseClass size(-8 -8 -8, 8 8 8) color(204 204 204) = VertexMergeDistance
+[
+	_vertex_merge_distance(float) : "Adjustable value to snap vertices to on map build. This can reduce instances of seams between polygons." : "0.03125"
+]
+
+@BaseClass size(-8 -8 -8, 8 8 8) color(204 204 204) = CullInteriorFaces
+[
+	_cull_interior_faces(choices) : "If true, cull interior faces with matching vertices or faces that are flush within a larger face. Note: This has a performance impact that scales with how many brushes are in the brush entity." : 0 = 
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@SolidClass color(204 204 204) base(VertexMergeDistance, CullInteriorFaces) = worldspawn : "The map itself (its static geometry). The keys below set the level's options when the map is played without a scene of its own (they override a scene's values too)." 
+[
+	next_level(string) : "Level to go to at the exit (a level id: a scene name or another map's name)" : ""
+	enemy_respawn(string) : "Seconds until dead enemies come back; -1 never (single player); empty = the level's default" : ""
+	mood(choices) : "Mood" =
+	[
+		"" : "(the level's own)"
+		"alarm" : "Alarm"
+		"gloomy" : "Gloomy"
+		"hot" : "Hot"
+		"night" : "Night"
+		"old_film" : "Old film"
+		"toxic" : "Toxic"
+		"vibrant" : "Vibrant"
+	]
+]
+
+@SolidClass color(204 204 204) base(Phong, VertexMergeDistance, CullInteriorFaces) = func_geo : "Static collidable geometry. Builds a StaticBody3D with a MeshInstance3D, a single concave CollisionShape3D, and an OccluderInstance3D." []
+
+@SolidClass color(204 204 204) base(Phong, VertexMergeDistance, CullInteriorFaces) = func_detail : "Static collidable geometry. Builds a StaticBody3D with a MeshInstance3D and a single concave CollisionShape3D. Does not occlude other VisualInstance3D nodes." []
+
+@SolidClass color(204 204 204) base(Phong, VertexMergeDistance, CullInteriorFaces) = func_detail_illusionary : "Static geometry with no collision. Builds a Node3D with a MeshInstance3D. Does not occlude other VisualInstance3D nodes." []
+
+@SolidClass color(204 204 204) base(Phong, VertexMergeDistance, CullInteriorFaces) = func_illusionary : "Static geometry with no collision. Builds a Node3D with a MeshInstance3D and an Occluder3D to aid in render culling of other VisualInstance3D nodes." []
+
+@PointClass color(51 230 51) size(-16 -16 0, 16 16 56) = info_player_start : "Player spawn point (faces its angle, if set)" []
+
+@PointClass color(230 51 51) size(-16 -16 0, 16 16 56) base(Targetname) = enemy_start : "An enemy. With a targetname it is an ambush: it appears when targeted" 
+[
+	npc(choices) : "NPC type" : "grunt" =
+	[
+		"grunt" : "Grunt (pistol)"
+		"gunslinger" : "Gunslinger (akimbo pistols)"
+		"shotgunner" : "Shotgunner"
+		"uzi_guard" : "Uzi guard"
+	]
+	angle(integer) : "Facing (yaw degrees)" : 0
+	target(target_destination) : "Fired when it dies"
+	killtarget(target_destination) : "Removed for good when it dies"
+	message(string) : "Shown when it dies" : ""
+	delay(float) : "Seconds before its death fires" : "0.0"
+	respawn(string) : "Seconds until it comes back; -1 never; empty = the level's default" : ""
+]
+
+@BaseClass size(-8 -8 -8, 8 8 8) color(204 204 204) = Targetname
+[
+	targetname(target_source) : "Name others use to target this"
+]
+
+@BaseClass size(-8 -8 -8, 8 8 8) color(204 204 204) base(Targetname) = Logic
+[
+	target(target_destination) : "Entities to use when this fires"
+	delay(float) : "Seconds to wait before firing" : "0.0"
+	message(string) : "Text shown to whoever set it off" : ""
+	killtarget(target_destination) : "Entities to remove for good when this fires"
+]
+
+@BaseClass size(-8 -8 -8, 8 8 8) color(204 204 204) = Locked
+[
+	key(choices) : "Key needed (map logic ignores locks)" =
+	[
+		0 : "None"
+		1 : "Blue"
+		2 : "Red"
+		3 : "Yellow"
+	]
+	sounds(choices) : "Sounds" =
+	[
+		0 : "Default"
+		1 : "Silent"
+	]
+]
+
+@BaseClass size(-8 -8 -8, 8 8 8) color(204 204 204) base(Locked) = Mover
+[
+	dmg(float) : "Damage per second to anyone in its way" : "0.0"
+	crush(choices) : "When someone is in the way" =
+	[
+		0 : "Go back (Quake)"
+		1 : "Keep pressing (crusher)"
+	]
+	loop(choices) : "Cycles by itself" =
+	[
+		0 : "No"
+		1 : "Once used, until used again"
+		2 : "From the start"
+	]
+	noise(string) : "Sound when it starts moving (name in game/sfx or res:// path)" : ""
+]
+
+@BaseClass size(-8 -8 -8, 8 8 8) color(204 204 204) = TriggerCommon
+[
+	targetname(target_source) : "Name others use to switch it on/off"
+	start_off(choices) : "Starts disabled" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	monsters(choices) : "Enemies set it off too" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@SolidClass color(204 204 204) base(Logic, Mover) = func_door : "Sliding door: opens with the use key, or only when targeted if it has a targetname. Fires its targets when it opens." 
+[
+	angle(float) : "Direction it moves: -1 up, -2 down, else a yaw in degrees" : "-1.0"
+	lip(float) : "Map units left showing when open" : "8.0"
+	distance(float) : "How far it moves in map units (0 = its size - lip)" : "0.0"
+	speed(float) : "Metres per second" : "4.0"
+	wait(float) : "Seconds before it closes again (-1 = stays open until used again)" : "4.0"
+	start_open(choices) : "Starts open" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@SolidClass color(204 204 204) base(Logic, Mover) = func_door_rotating : "Swinging door, hatch or drawbridge. Add a brush textured 'origin' to the entity: its centre is the hinge." 
+[
+	axis(choices) : "Turns about" =
+	[
+		0 : "Vertical (a door)"
+		1 : "Map X (hatch / drawbridge)"
+		2 : "Map Y (hatch / drawbridge)"
+	]
+	distance(float) : "Degrees it turns" : "90.0"
+	speed(float) : "Degrees per second" : "120.0"
+	wait(float) : "Seconds before it closes again (-1 = stays open until used again)" : "-1.0"
+	away(choices) : "Opens away from whoever uses it" : 1 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	reverse(choices) : "Turns the other way" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	start_open(choices) : "Starts open" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@SolidClass color(120 200 220) base(Logic, Mover) = func_plat : "Lift. Draw it in its RAISED position. Stepping on it starts it, unless it has a targetname (then a switch calls it)." 
+[
+	rest(choices) : "At rest" =
+	[
+		0 : "Lowered: rises when stepped on, stays up while ridden (Quake)"
+		1 : "Raised: lowers when stepped on, comes back up after wait (Doom)"
+	]
+	height(float) : "Map units it travels (0 = its height - lip)" : "0.0"
+	lip(float) : "Map units" : "8.0"
+	speed(float) : "Metres per second" : "3.0"
+	wait(float) : "Seconds at the far end" : "3.0"
+]
+
+@SolidClass color(230 190 50) = func_traffic : "Traffic: drives one way over and over (cars, a subway train). Starts where it is drawn, travels distance along angle, then is back at the start at once: hide both ends in tunnels. Hurts and throws whoever it hits; people on top are carried." 
+[
+	angle(float) : "The way it drives: a yaw in degrees (-1 up, -2 down)" : "0.0"
+	distance(float) : "Map units from the start to where it wraps back" : "1024.0"
+	speed(float) : "Metres per second" : "8.0"
+	phase(float) : "0..1: where along the way it is when the level starts (spread these for several vehicles on one lane)" : "0.0"
+	dmg(float) : "Damage per hit" : "40.0"
+	noise(string) : "Looping sound that travels with it (engine, train; empty = silent)" : ""
+	volume(float) : "Volume in dB" : "0.0"
+	targetname(target_source) : "Name to switch it on/off with (map logic); it stops where it is"
+	start_off(choices) : "Starts stopped (needs a targetname)" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@SolidClass color(220 80 80) base(Logic, Locked) = func_button : "Button: use it, shoot it or step on it to fire its targets" 
+[
+	activate(choices) : "Pressed by" =
+	[
+		0 : "Use key"
+		1 : "Shooting or kicking it"
+		2 : "Touching it (pressure plate)"
+	]
+	angle(float) : "Direction it moves in: -1 up, -2 down, else a yaw in degrees (point it into the wall)" : "-2.0"
+	lip(float) : "Map units left showing when pressed" : "4.0"
+	distance(float) : "How far it moves in map units (0 = its size - lip)" : "0.0"
+	speed(float) : "Metres per second" : "2.0"
+	wait(float) : "Seconds before it can be pressed again (-1 = stays pressed)" : "1.0"
+	monsters(choices) : "Enemies can press it by touch" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@SolidClass color(200 160 90) base(Logic) = func_breakable : "Breaks after taking damage (shots, kicks, punches): windows, crates, weak walls. Fires its targets when it breaks." 
+[
+	health(float) : "Damage it takes before it breaks" : "20.0"
+	material(choices) : "Material" =
+	[
+		0 : "Glass"
+		1 : "Wood"
+		2 : "Metal"
+		3 : "Stone"
+	]
+]
+
+@SolidClass color(160 160 220) base(Targetname) = func_wall_toggle : "Appears and disappears when used (bridges, barriers)" 
+[
+	start_off(choices) : "Starts gone" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@SolidClass color(255 160 40) base(TriggerCommon) = trigger_once : "Fires its targets the first time a player enters (use the trigger texture)" 
+[
+	target(target_destination) : "Entities to use when this fires"
+	delay(float) : "Seconds to wait before firing" : "0.0"
+	message(string) : "Text shown to whoever set it off" : ""
+	killtarget(target_destination) : "Entities to remove for good when this fires"
+]
+
+@SolidClass color(255 160 40) base(TriggerCommon) = trigger_multiple : "Fires its targets while a player is inside, at most every wait seconds (use the trigger texture)" 
+[
+	target(target_destination) : "Entities to use when this fires"
+	delay(float) : "Seconds to wait before firing" : "0.0"
+	message(string) : "Text shown to whoever set it off" : ""
+	killtarget(target_destination) : "Entities to remove for good when this fires"
+	wait(float) : "Seconds between firings" : "0.5"
+]
+
+@SolidClass color(255 60 40) = trigger_hurt : "Hurts everyone inside (use the trigger texture)" 
+[
+	targetname(target_source) : "Name others use to switch it on/off"
+	start_off(choices) : "Starts disabled" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	monsters(choices) : "Hurts enemies too" : 1 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	dmg(float) : "Damage per second" : "10.0"
+]
+
+@SolidClass color(255 160 40) base(TriggerCommon) = trigger_push : "Launches whoever enters: jump pads, wind (use the trigger texture)" 
+[
+	angle(float) : "Direction: -1 up, -2 down, else a yaw in degrees" : "-1.0"
+	speed(float) : "Metres per second along angle" : "10.0"
+	up(float) : "Extra upward metres per second" : "0.0"
+]
+
+@SolidClass color(255 160 40) base(TriggerCommon) = trigger_teleport : "Sends whoever enters to the info_teleport_destination named by target (use the trigger texture)" 
+[
+	target(target_destination) : "Targetname of the info_teleport_destination"
+]
+
+@SolidClass color(80 255 80) base(Targetname) = trigger_changelevel : "Level exit: the first player in ends the level for everyone (use the trigger texture)" 
+[
+	map(string) : "The next level (empty = the level's next_level)" : ""
+	message(string) : "Shown to everyone" : "Level complete"
+	delay(float) : "Seconds from the message to the change" : "2.0"
+	start_off(choices) : "Starts" =
+	[
+		0 : "On"
+		1 : "Off (open the exit with a relay)"
+	]
+]
+
+@PointClass color(204 102 230) size(-8 -8 -8, 8 8 8) base(Targetname) = info_mood : "Changes the whole level's mood (colour grade, light and fog colour) when used; OFF goes back to the level's own" 
+[
+	mood(choices) : "Mood" : "gloomy" =
+	[
+		"alarm" : "Alarm (pulsing red)"
+		"default" : "Default (the level's own)"
+		"gloomy" : "Gloomy"
+		"hot" : "Hot"
+		"night" : "Night"
+		"old_film" : "Old film"
+		"toxic" : "Toxic"
+		"vibrant" : "Vibrant"
+	]
+	fade(float) : "Seconds to fade" : "1.0"
+]
+
+@PointClass color(230 128 230) size(-8 -8 -8, 8 8 8) base(Logic) = trigger_relay : "Fires its targets when used: toggle, switch on or switch off, after an optional delay" 
+[
+	state(choices) : "What it does to its targets" =
+	[
+		0 : "Toggle"
+		1 : "Switch on / open"
+		2 : "Switch off / close"
+	]
+]
+
+@PointClass color(230 128 230) size(-8 -8 -8, 8 8 8) base(Logic) = trigger_counter : "Fires its targets once it has been used count times" 
+[
+	count(integer) : "Uses needed" : 2
+	progress(choices) : "Tell the player how many are left" : 1 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@PointClass color(128 230 230) size(-16 -16 0, 16 16 56) base(Targetname) = info_teleport_destination : "Where a trigger_teleport sends people (they face its angle, if set)" []
+
+@PointClass color(230 230 230) size(-8 -8 0, 8 8 24) = item_key : "Keycard: walk into it to pick it up (it stays for other players; players keep keys when they die)" 
+[
+	color(choices) : "Key" : 1 =
+	[
+		1 : "Blue"
+		2 : "Red"
+		3 : "Yellow"
+	]
+]
+
+@PointClass color(100 230 100) size(-8 -8 -8, 8 8 8) base(Targetname) = ambient_sound : "A sound in the map: a looping ambience (switched on/off when used) or a one-shot played each time it is used" 
+[
+	noise(string) : "Sound name in game/sfx (hum, crusher, teleport...) or a res:// path" : "hum"
+	loop(choices) : "Loops" : 1 =
+	[
+		0 : "No: plays once per use"
+		1 : "Yes"
+	]
+	volume(float) : "Volume in dB" : "0.0"
+	radius(float) : "Metres it carries" : "20.0"
+	start_off(choices) : "Starts silent (loop only)" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@PointClass color(230 179 51) size(-8 -8 0, 8 8 16) = weapon_pickup : "weapon_pickup" 
+[
+	weapon(string) : "Weapon id: nberetta, uzi or buster" : "nberetta"
+	mag(integer) : "Rounds in the magazine (-1 = full)" : -1
+]
+
+@PointClass color(77 153 230) size(-8 -8 0, 8 8 12) = ammo_pickup : "ammo_pickup" 
+[
+	ammo_type(string) : "9mm, 22lr, 45, 12ga, 556, bolts or 380" : "9mm"
+	amount(integer) : "Rounds in the box (0 = the default for the type)" : 0
+]
+
+@PointClass color(240 240 240) size(-8 -8 0, 8 8 12) = health_pickup : "Medkit: walk over it to heal (only taken when hurt)" 
+[
+	health(integer) : "Health it gives" : 25
+]
+
+@PointClass color(255 230 128) size(-8 -8 -8, 8 8 8) = light : "Doom-lighting map light: brightens the light grid around it" 
+[
+	light(float) : "Brightness added (1 = the level's ambient light)" : "1.0"
+	radius(float) : "Reach in map units (32 = 1 m), measured along the way light can travel" : "256.0"
+	style(choices) : "Light style" =
+	[
+		0 : "Steady"
+		1 : "Flicker"
+		2 : "Strobe (fast)"
+		3 : "Strobe (slow)"
+		4 : "Glow (pulse)"
+		5 : "Fire flicker"
+	]
+	min(float) : "Dark phase brightness as a fraction of light (flicker, strobe, glow)" : "0.2"
+	phase(float) : "Time offset in seconds, so lights don't pulse together" : "0.0"
+	targetname(target_source) : "Name to switch it on/off with (map logic)"
+	start_off(choices) : "Starts off (needs a targetname)" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@SolidClass color(255 230 128) = func_lightzone : "Doom-lighting sector: sets the light level of the space inside the brush (invisible, not solid)" 
+[
+	level(float) : "Light level (1 = the level's ambient, 0.3 = dark, 2 = bright)" : "1.0"
+	style(choices) : "Light style" =
+	[
+		0 : "Steady"
+		1 : "Flicker"
+		2 : "Strobe (fast)"
+		3 : "Strobe (slow)"
+		4 : "Glow (pulse)"
+		5 : "Fire flicker"
+	]
+	min(float) : "Dark phase level as a fraction of level (flicker, strobe, glow)" : "0.2"
+	phase(float) : "Time offset in seconds" : "0.0"
+	targetname(target_source) : "Name to switch it on/off with (map logic)"
+	off(float) : "Light level while switched off" : "0.2"
+	start_off(choices) : "Starts off (needs a targetname)" =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
