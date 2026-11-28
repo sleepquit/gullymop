@@ -15,7 +15,7 @@ import {
   type Vec3,
 } from "@gullymop/mapcore";
 import * as THREE from "three";
-import { isContainerEntity } from "../selection";
+import { expandSelection, isContainerEntity } from "../selection";
 import { highlightHooks, setSelection, textures, viewer } from "./controller";
 import { step } from "./edit";
 import * as S from "./store";
@@ -40,7 +40,7 @@ export function targetFaces(): TargetFace[] {
   const doc = S.currentDoc.value;
   if (!doc) return [];
   const faces = S.faceSelection.value;
-  const sel = S.selection.value;
+  const sel = expandSelection(doc, S.selection.value);
   const out: TargetFace[] = [];
   for (const e of doc.entities) {
     const whole = sel.entities.has(e.id) && !isContainerEntity(doc, e.id);

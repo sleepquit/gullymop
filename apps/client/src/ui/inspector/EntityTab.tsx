@@ -26,6 +26,27 @@ function ValueEditor(props: { entity: Entity; prop?: PropertyDef; keyName: strin
     if (v === (value ?? "")) return;
     setEntityProperty(entity.id, keyName, v);
   };
+  if (prop?.type === "flags" && prop.options?.length) {
+    // spawnflags and friends: one checkbox per bit, as TrenchBroom's smart flags editor.
+    const fallback = prop.options.reduce((sum, o) => sum + (o.defaultOn ? Number(o.value) : 0), 0);
+    const bits = value !== undefined && value.trim() !== "" ? Number(value) || 0 : fallback;
+    return (
+      <div class="flags">
+        {prop.options.map((o) => {
+          const bit = Number(o.value);
+          return (
+            <label class="check" title={`${o.label} (${bit})`}>
+              <input type="checkbox" disabled={disabled} checked={(bits & bit) !== 0} onChange={(e) => commit(String((e.currentTarget as HTMLInputElement).checked ? bits | bit : bits & ~bit))} />
+              {o.label}
+            </label>
+          );
+        })}
+      </div>
+    );
+  }
+  if (prop?.type === "color255" || prop?.type === "color1" || keyName === "_color" || keyName === "color") {
+    return <ColorValue value={value ?? ""} placeholder={prop?.defaultValue ?? ""} disabled={disabled} label={`Value of ${keyName}`} unit={prop?.type === "color1" ? 1 : prop?.type === "color255" ? 255 : 0} onCommit={commit} />;
+  }
   if (prop?.type === "choices" && prop.options?.length) {
     return (
       <select class="field" disabled={disabled} value={value ?? ""} onChange={(e) => commit((e.currentTarget as HTMLSelectElement).value)}>
@@ -39,6 +60,35 @@ function ValueEditor(props: { entity: Entity; prop?: PropertyDef; keyName: strin
     );
   }
   return <TextValue value={value ?? ""} placeholder={prop?.defaultValue ?? ""} disabled={disabled} label={`Value of ${keyName}`} onCommit={commit} />;
+}
+
+/** A color as text ("r g b") with a picker beside it. `unit` 255 or 1; 0 guesses from the numbers. */
+function ColorValue(props: { value: string; placeholder: string; disabled: boolean; label: string; unit: number; onCommit: (v: string) => void }): JSX.Element {
+  const shown = props.value || props.placeholder;
+  const n = shown.trim().split(/\s+/).map(Number);
+  const unit = props.unit || (n.slice(0, 3).some((x) => x > 1) ? 255 : 1);
+  const hex =
+    n.length >= 3 && n.slice(0, 3).every(Number.isFinite)
+      ? `#${n.slice(0, 3).map((x) => Math.max(0, Math.min(255, Math.round((x / unit) * 255))).toString(16).padStart(2, "0")).join("")}`
+      : "#ffffff";
+  return (
+    <div class="row">
+      <input
+        type="color"
+        value={hex}
+        disabled={props.disabled}
+        aria-label={`Pick ${props.label}`}
+        onChange={(e) => {
+          const h = (e.currentTarget as HTMLInputElement).value;
+          const rgb = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+          const out = unit === 255 ? rgb.map(String) : rgb.map((x) => String(Math.round((x / 255) * 1000) / 1000));
+          // Keep a fourth number (brightness) if there was one.
+          props.onCommit([...out, ...(n.length > 3 ? [String(n[3])] : [])].join(" "));
+        }}
+      />
+      <TextValue value={props.value} placeholder={props.placeholder} disabled={props.disabled} label={props.label} onCommit={props.onCommit} />
+    </div>
+  );
 }
 
 /** A text field that keeps what you are typing even if someone else edits the map meanwhile. */

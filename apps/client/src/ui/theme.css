@@ -1329,3 +1329,23 @@ select.field {
   font-size: 7px;
   line-height: 1;
 }
+
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 2px 0;
+}
+
+.props input[type="color"] {
+  width: 26px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: none;
+  flex: none;
+}
+
+.layer-list .check {
+  gap: 0;
+}

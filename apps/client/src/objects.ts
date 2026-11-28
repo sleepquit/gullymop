@@ -13,7 +13,7 @@ import {
   type Primitive,
   type Vec3,
 } from "@gullymop/mapcore";
-import { isContainerEntity, type Selection } from "./selection";
+import { expandSelection, isContainerEntity, type Selection } from "./selection";
 
 /**
  * Pure helpers for duplicate, copy and paste. They turn a selection into
@@ -51,13 +51,26 @@ function moveEntity(e: Entity, delta: Vec3, textureLock: boolean): Entity {
 const isZero = (v: Vec3): boolean => v[0] === 0 && v[1] === 0 && v[2] === 0;
 
 /** Copies of the selected things, moved by `delta`, ready to insert. */
-export function duplicateObjects(doc: MapDoc, sel: Selection, delta: Vec3 = [0, 0, 0], textureLock = true): NewObjects {
+export function duplicateObjects(doc: MapDoc, selIn: Selection, delta: Vec3 = [0, 0, 0], textureLock = true): NewObjects {
+  const sel = expandSelection(doc, selIn);
   const out: NewObjects = { primitives: [], entities: [] };
   const covered = new Set<string>();
+  // Copied groups get fresh TrenchBroom ids, and their copied members point at them.
+  let nextId = nextTbId(doc);
+  const remap = new Map<string, string>();
   for (const e of doc.entities) {
-    if (!sel.entities.has(e.id) || classname(e) === "worldspawn") continue;
+    if (sel.entities.has(e.id) && getProperty(e, "_tb_type") === "_tb_group") remap.set(getProperty(e, "_tb_id") ?? "", String(nextId++));
+  }
+  for (const e of doc.entities) {
+    if (!sel.entities.has(e.id) || classname(e) === "worldspawn" || getProperty(e, "_tb_type") === "_tb_layer") continue;
     for (const p of e.primitives) covered.add(p.id);
-    const copy = cloneEntity(e);
+    let copy = cloneEntity(e);
+    if (remap.size > 0) {
+      copy = {
+        ...copy,
+        properties: copy.properties.map(([k, v]): [string, string] => ((k === "_tb_id" || k === "_tb_group") && remap.has(v) ? [k, remap.get(v)!] : [k, v])),
+      };
+    }
     out.entities.push(isZero(delta) ? copy : moveEntity(copy, delta, textureLock));
   }
   for (const e of doc.entities) {
@@ -73,8 +86,19 @@ export function duplicateObjects(doc: MapDoc, sel: Selection, delta: Vec3 = [0, 
   return out;
 }
 
+/** The next free TrenchBroom layer/group id. */
+export function nextTbId(doc: MapDoc): number {
+  let max = 0;
+  for (const e of doc.entities) {
+    const n = Number(getProperty(e, "_tb_id"));
+    if (Number.isFinite(n) && n > max) max = n;
+  }
+  return max + 1;
+}
+
 /** The selection as .map text, the way TrenchBroom puts it on the clipboard. */
-export function selectionToMapText(doc: MapDoc, sel: Selection): string {
+export function selectionToMapText(doc: MapDoc, selIn: Selection): string {
+  const sel = expandSelection(doc, selIn);
   const world: Entity = { id: "clip-world", properties: [["classname", "worldspawn"]], primitives: [] };
   const entities: Entity[] = [];
   const covered = new Set<string>();

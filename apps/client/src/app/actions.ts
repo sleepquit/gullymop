@@ -3,6 +3,7 @@ import { CYCLES, GRID_SIZES, type LayoutCount, type PaneKind } from "../views";
 import * as C from "./controller";
 import * as E from "./edit";
 import * as F from "./faces";
+import * as O from "./organize";
 import * as Sh from "./shape";
 import * as S from "./store";
 import * as T from "./tools";
@@ -142,6 +143,11 @@ const list: Action[] = [
   { id: "tex.reset", label: "Reset Texture Alignment", keys: ["Shift+R"], run: () => F.resetFaces(false), enabled: () => editing() && (hasSelection() || F.hasFaceSelection()) },
   { id: "tex.resetFace", label: "Reset Texture Alignment to Face", keys: ["Alt+Shift+R"], run: () => F.resetFaces(true), enabled: () => editing() && (hasSelection() || F.hasFaceSelection()) },
   { id: "tex.fit", label: "Fit Texture", run: () => F.fitFaces(), enabled: () => editing() && (hasSelection() || F.hasFaceSelection()) },
+  { id: "edit.group", label: "Group", keys: ["Ctrl+G"], run: () => O.groupSelection(), enabled: () => editing() && hasSelection() },
+  { id: "edit.ungroup", label: "Ungroup", keys: ["Ctrl+Shift+G"], run: () => O.ungroupSelection(), enabled: () => editing() && hasSelection() },
+  { id: "edit.renameGroup", label: "Rename Group…", keys: ["Ctrl+Alt+G"], run: () => O.renameGroup(), enabled: () => editing() && hasSelection() },
+  { id: "edit.closeGroup", label: "Close Group", run: () => O.closeGroups(), enabled: () => S.openGroupId.value !== null },
+  { id: "edit.replaceTexture", label: "Replace Texture…", run: () => (S.dialog.value = "replaceTexture"), enabled: () => editing() },
   {
     id: "edit.textureLock",
     label: "Texture Lock",
@@ -155,6 +161,9 @@ const list: Action[] = [
   { id: "select.none", label: "Deselect All", keys: ["Ctrl+Shift+A"], run: () => E.deselectAll(), enabled: hasSelection },
   { id: "select.invert", label: "Invert Selection", keys: ["Ctrl+Alt+A"], run: () => E.invertSelection(), enabled: hasDoc },
   { id: "select.siblings", label: "Select Siblings", keys: ["Ctrl+B"], run: () => E.selectSiblings(), enabled: hasSelection },
+  { id: "select.touching", label: "Select Touching", keys: ["Alt+T", "Ctrl+T"], run: (p) => O.selectByBrushes("touching", p), enabled: hasSelection, hint: "Uses the selected brushes as a volume, then removes them" },
+  { id: "select.inside", label: "Select Inside", keys: ["Ctrl+E"], run: (p) => O.selectByBrushes("inside", p), enabled: hasSelection },
+  { id: "select.tall", label: "Select Tall", keys: ["Ctrl+Shift+E"], run: (p) => O.selectByBrushes("tall", p), enabled: hasSelection, hint: "In a 2D view: everything inside the selection's outline, at any depth" },
 
   // View
   { id: "view.showGrid", label: "Show Grid", keys: ["0"], run: () => E.toggleShowGrid(), checked: () => S.showGrid.value },
@@ -188,6 +197,9 @@ const list: Action[] = [
     run: (pane) => (S.maximized.value = S.maximized.value ? null : pane),
     checked: () => S.maximized.value !== null,
   },
+  { id: "view.isolate", label: "Isolate", keys: ["Ctrl+I"], run: () => O.isolateSelection(), enabled: hasSelection, hint: "Hides everything else, for you only" },
+  { id: "view.hide", label: "Hide", keys: ["Ctrl+Alt+I"], run: () => O.hideSelection(), enabled: hasSelection, hint: "For you only; others still see it" },
+  { id: "view.showAll", label: "Show All", keys: ["Ctrl+Shift+I"], run: () => O.showAll(), enabled: () => S.hiddenObjects.value.size > 0 },
   { id: "view.showTextures", label: "Show Textures", run: () => C.setShowTextures(!S.showTextures.value), checked: () => S.showTextures.value },
   { id: "view.showFaces", label: "Show Faces", run: () => C.setShowFaces(!S.showFaces.value), checked: () => S.showFaces.value },
   { id: "view.toolbar", label: "Toggle Toolbar", keys: ["Ctrl+Alt+T"], run: () => toggle(S.showToolbar, "showToolbar"), checked: () => S.showToolbar.value },
@@ -230,8 +242,8 @@ const list: Action[] = [
   { id: "map.dupDown", label: "Duplicate and Move Down / Backward", keys: ["Ctrl+Down"], run: arrow("down", true) },
   { id: "map.dupLeft", label: "Duplicate and Move Left", keys: ["Ctrl+Left"], run: arrow("left", true) },
   { id: "map.dupRight", label: "Duplicate and Move Right", keys: ["Ctrl+Right"], run: arrow("right", true) },
-  { id: "map.dupBack", label: "Duplicate and Move Backward / Up", keys: ["Ctrl+PgUp"], run: arrow("pgup", true) },
-  { id: "map.dupFwd", label: "Duplicate and Move Forward / Down", keys: ["Ctrl+PgDown"], run: arrow("pgdown", true) },
+  { id: "map.dupBack", label: "Duplicate and Move Backward / Up", keys: ["Ctrl+Alt+PgUp", "Ctrl+PgUp"], run: arrow("pgup", true) },
+  { id: "map.dupFwd", label: "Duplicate and Move Forward / Down", keys: ["Ctrl+Alt+PgDown", "Ctrl+PgDown"], run: arrow("pgdown", true) },
   { id: "map.texUp", label: "Move Textures Up (Coarse)", keys: ["Shift+Up"], run: coarse("up") },
   { id: "map.texDown", label: "Move Textures Down (Coarse)", keys: ["Shift+Down"], run: coarse("down") },
   { id: "map.texLeft", label: "Move Textures Left (Coarse)", keys: ["Shift+Left"], run: coarse("left") },
@@ -317,12 +329,17 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
       "edit.flipH",
       "edit.flipV",
       { title: "CSG", items: ["csg.merge", "csg.subtract", "csg.hollow", "csg.intersect"] },
-      { title: "Texture", items: ["tex.reset", "tex.resetFace", "tex.fit"] },
+      { title: "Texture", items: ["tex.reset", "tex.resetFace", "tex.fit", "-", "edit.replaceTexture"] },
+      "-",
+      "edit.group",
+      "edit.ungroup",
+      "edit.renameGroup",
+      "edit.closeGroup",
       "-",
       "edit.textureLock",
     ],
   },
-  { title: "Select", items: ["select.all", "select.none", "select.invert", "select.siblings"] },
+  { title: "Select", items: ["select.all", "select.none", "select.invert", "select.siblings", "-", "select.touching", "select.inside", "select.tall"] },
   {
     title: "View",
     items: [
@@ -334,6 +351,10 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
       { title: "Layout", items: ["view.layout.1", "view.layout.2", "view.layout.3", "view.layout.4"] },
       "view.cycle",
       "view.maximize",
+      "-",
+      "view.isolate",
+      "view.hide",
+      "view.showAll",
       "-",
       "view.showTextures",
       "view.showFaces",
@@ -434,8 +455,11 @@ export function installKeyboard(): void {
       if (e.key === "Escape") (e.target as HTMLElement).blur();
       return;
     }
-    if (!S.inEditor.value || S.dialog.value) {
-      if (e.key === "Escape") S.dialog.value = null;
+    if (!S.inEditor.value || S.dialog.value || S.prompt.value) {
+      if (e.key === "Escape") {
+        S.dialog.value = null;
+        S.prompt.value = null;
+      }
       return;
     }
     const a = actionForKey(e);
@@ -448,4 +472,47 @@ export function installKeyboard(): void {
     }
     a.run(S.focusedPane.value);
   });
+}
+
+/** TrenchBroom's map view context menu: what can be done with the selection, right here. */
+export function mapContextItems(): S.ContextMenuItem[] {
+  const item = (id: string, label?: string): S.ContextMenuItem => {
+    const a = action(id);
+    const k = keysFor(a)[0];
+    return { label: label ?? a.label, ...(k ? { keys: k } : {}), disabled: a.enabled ? !a.enabled() : false, run: () => a.run(S.focusedPane.value) };
+  };
+  const sep: S.ContextMenuItem = { separator: true, label: "" };
+  const layers = S.built.value?.layers ?? [];
+  const items: S.ContextMenuItem[] = [
+    item("edit.paste", "Paste Here"),
+    item("edit.duplicate"),
+    item("edit.delete"),
+    sep,
+    item("edit.group"),
+    item("edit.ungroup"),
+    item("edit.renameGroup"),
+  ];
+  if (S.openGroupId.value) items.push(item("edit.closeGroup"));
+  if (layers.length > 1) {
+    items.push(sep);
+    for (const l of layers) {
+      items.push({ label: `Move to Layer “${l.name}”`, disabled: !editing() || !hasSelection(), run: () => O.moveSelectionToLayer(l.id) });
+    }
+  }
+  items.push(
+    sep,
+    item("view.hide"),
+    item("view.isolate"),
+    item("view.showAll"),
+    sep,
+    item("csg.merge"),
+    item("csg.subtract"),
+    item("csg.hollow"),
+    item("csg.intersect"),
+    sep,
+    item("select.siblings"),
+    item("view.focus"),
+    { label: "Place an Entity…", disabled: !editing(), run: () => showTab("entity") },
+  );
+  return items;
 }

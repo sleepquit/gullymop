@@ -432,3 +432,24 @@ describe("shape edits", () => {
     expect(toMapDoc(a).entities[0]!.primitives.map((p) => p.id)).toEqual([merged.id]);
   });
 });
+
+describe("movePrimitives", () => {
+  it("moves brushes between entities as one step", () => {
+    const map = createStarterMap();
+    const doc = new Y.Doc();
+    initDocFromMap(doc, map);
+    const world = map.entities[0]!;
+    const brushId = world.primitives[0]!.id;
+    addEntity(doc, { id: "layer", properties: [["classname", "func_group"], ["_tb_type", "_tb_layer"], ["_tb_id", "1"]], primitives: [] });
+    const undo = createUndoManager(doc);
+    undo.stopCapturing();
+    return import("../src").then(({ movePrimitives }) => {
+      movePrimitives(doc, [brushId], "layer");
+      const now = toMapDoc(doc);
+      expect(now.entities[0]!.primitives).toHaveLength(0);
+      expect(now.entities.find((e) => e.id === "layer")!.primitives.map((p) => p.id)).toEqual([brushId]);
+      undo.undo();
+      expect(toMapDoc(doc).entities[0]!.primitives.map((p) => p.id)).toEqual([brushId]);
+    });
+  });
+});

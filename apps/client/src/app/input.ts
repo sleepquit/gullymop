@@ -1,11 +1,12 @@
-import { facePolygons, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
+import { facePolygons, getProperty, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
 import { emptySelection, isContainerEntity, selectionTarget, type Selection } from "../selection";
 import type { PickHit, PaneRect } from "../viewer";
 import { VIEW_AXES, boxFromDrag, projectedArea, restrictToDominantAxis, snap, type PaneKind, type View2D } from "../views";
-import { ui } from "./actions";
+import { mapContextItems, ui } from "./actions";
 import { setSelection, viewer } from "./controller";
 import * as E from "./edit";
 import * as F from "./faces";
+import * as O from "./organize";
 import * as Sh from "./shape";
 import * as S from "./store";
 import * as T from "./tools";
@@ -63,13 +64,17 @@ let press: Press | null = null;
 let drag: Drag | null = null;
 let last = { x: 0, y: 0 };
 let rightHeld = false;
+/** Where the right button went down, to tell a click (context menu) from a look or pan drag. */
+let rightPress: { x: number; y: number } | null = null;
 let lastClick = { at: 0, x: 0, y: 0 };
 
 const ctrlOf = (e: MouseEvent | WheelEvent): boolean => e.ctrlKey || e.metaKey;
 
 /** The object a click should pick in this pane: frontmost in 3D, smallest in 2D (TrenchBroom). */
 function pickFor(pane: PaneRect, x: number, y: number): PickHit | null {
-  const hits = viewer.pickAll(pane.kind, x, y);
+  const locked = O.lockedLayers();
+  const layerOf = S.built.value?.layerOf;
+  const hits = viewer.pickAll(pane.kind, x, y).filter((h) => locked.size === 0 || !locked.has(layerOf?.get(h.entityId) ?? ""));
   if (hits.length === 0) return null;
   if (pane.kind === "3d") return hits[0]!;
   const scene = S.built.value;
@@ -346,7 +351,10 @@ function onPointerDown(e: PointerEvent): void {
   (document.activeElement as HTMLElement | null)?.blur?.();
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   last = { x: e.clientX, y: e.clientY };
-  if (e.button === 2) rightHeld = true;
+  if (e.button === 2) {
+    rightHeld = true;
+    rightPress = { x: e.clientX, y: e.clientY };
+  }
 
   if (pane.kind === "3d") {
     if (e.button === 2 && e.altKey) {
@@ -407,6 +415,11 @@ function onPointerMove(e: PointerEvent): void {
   const dx = e.clientX - last.x;
   const dy = e.clientY - last.y;
   last = { x: e.clientX, y: e.clientY };
+  if (pane) {
+    S.mouse.pane = pane.kind;
+    S.mouse.x = e.clientX;
+    S.mouse.y = e.clientY;
+  }
 
   if (!drag && !press) {
     // Shift shows which face Shift + drag would extrude.
@@ -474,7 +487,19 @@ function clickFace(p: Press, double: boolean): void {
 }
 
 function onPointerUp(e: PointerEvent): void {
-  if (e.button === 2) rightHeld = false;
+  if (e.button === 2) {
+    rightHeld = false;
+    const rp = rightPress;
+    rightPress = null;
+    if (rp && Math.hypot(e.clientX - rp.x, e.clientY - rp.y) <= DRAG_THRESHOLD && S.currentDoc.value) {
+      // A right click (not a look or pan drag) opens the map view's context menu.
+      drag = null;
+      S.contextMenu.value = { x: e.clientX, y: e.clientY, items: mapContextItems() };
+      const el = e.currentTarget as HTMLElement;
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+      return;
+    }
+  }
   const el = e.currentTarget as HTMLElement;
   if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
   if (drag) {
@@ -503,8 +528,20 @@ function onPointerUp(e: PointerEvent): void {
     return;
   }
   if (!hit) {
+    // Double click in empty space closes an open group.
+    if (double && O.hasOpenGroup()) O.closeGroups();
     if (!p.ctrl) E.deselectAll();
     return;
+  }
+  // Double click on a closed group opens it (TrenchBroom), so its insides can be picked.
+  if (double) {
+    const target = selectionTarget(doc, hit);
+    const ent = target.kind === "entity" ? doc.entities.find((x) => x.id === target.id) : undefined;
+    if (ent && getProperty(ent, "_tb_type") === "_tb_group") {
+      O.openGroup(ent);
+      setSelection(toggleInSelection(emptySelection(), hit));
+      return;
+    }
   }
   if (double && hit.brushId && !isContainerEntity(doc, hit.entityId)) {
     // Double click on a brush of an entity selects the whole entity.

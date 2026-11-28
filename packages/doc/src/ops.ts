@@ -228,6 +228,24 @@ export function swapBrushes(
   }, originOf(options));
 }
 
+/** Moves brushes into another entity (a layer, a group, or back to the worldspawn), keeping their ids. */
+export function movePrimitives(doc: Y.Doc, brushIds: string[], toEntityId: string, options?: OpOptions): void {
+  const r = roots(doc);
+  doc.transact(() => {
+    const target = r.entities.get(toEntityId)?.get("primitives") as Y.Array<string> | undefined;
+    if (!target) return;
+    const ids = new Set(brushIds);
+    for (const [entityId, em] of r.entities) {
+      if (entityId === toEntityId) continue;
+      const prims = em.get("primitives") as Y.Array<string> | undefined;
+      if (!prims) continue;
+      for (let i = prims.length - 1; i >= 0; i--) if (ids.has(prims.get(i))) prims.delete(i, 1);
+    }
+    const already = new Set(target.toArray());
+    target.push(brushIds.filter((id) => !already.has(id) && r.primitives.has(id)));
+  }, originOf(options));
+}
+
 /**
  * Adds several things at once as one edit (one undo step): primitives into
  * existing entities, and whole new entities. Used by duplicate and paste.

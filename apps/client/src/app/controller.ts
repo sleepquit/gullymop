@@ -32,7 +32,7 @@ import {
 } from "../api";
 import { createDemoMap } from "../demo";
 import { buildScene, collectTextureNames } from "../meshbuild";
-import { emptySelection, outlineFor, pruneSelection, type Selection } from "../selection";
+import { emptySelection, expandSelection, outlineFor, pruneSelection, type Selection } from "../selection";
 import { Session, type ChatMessage } from "../session";
 import { TextureLibrary } from "../textures";
 import { MapViewer, SELECTION_COLOR } from "../viewer";
@@ -180,6 +180,7 @@ function applyDoc(doc: MapDoc, keepCamera: boolean): void {
   const scene = buildScene({
     doc,
     sizeOf: textures.sizeOf,
+    hidden: S.hiddenObjects.value,
     ...(entityDefs ? { entityDefs } : {}),
     ...(color ? { defaultColor: color } : {}),
   });
@@ -337,10 +338,11 @@ export function setShowFaces(on: boolean): void {
 // Selection and presence
 // ---------------------------------------------------------------------------
 
-export function selectionBounds(sel: Selection = S.selection.value): Bounds | null {
+export function selectionBounds(selIn: Selection = S.selection.value): Bounds | null {
   const scene = S.built.value;
   const doc = S.currentDoc.value;
   if (!scene || !doc) return null;
+  const sel = expandSelection(doc, selIn);
   const list: Array<Bounds | undefined> = [];
   for (const id of sel.brushes) list.push(scene.objectBounds.get(id));
   doc.entities.forEach((e, i) => {

@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import { indexEntities, parseFgd, parseMap, type MapDoc } from "@gullymop/mapcore";
 import {
   emptySelection,
+  expandSelection,
   isContainerEntity,
+  setOpenGroups,
   movableIds,
   outlineFor,
   pruneSelection,
@@ -18,14 +20,53 @@ const point = doc.entities[2]!; // info_player_start at 0 0 24
 const group = doc.entities[3]!; // _tb_group with a brush
 
 describe("selection helpers", () => {
-  it("clicking a brush in worldspawn or a group selects the brush; point entities select the entity", () => {
+  it("clicking a brush in worldspawn selects the brush; point entities select the entity", () => {
     expect(isContainerEntity(doc, doc.entities[0]!.id)).toBe(true);
-    expect(isContainerEntity(doc, group.id)).toBe(true);
     expect(selectionTarget(doc, { entityId: doc.entities[0]!.id, brushId: worldBrush.id })).toEqual({
       kind: "brush",
       id: worldBrush.id,
     });
     expect(selectionTarget(doc, { entityId: point.id })).toEqual({ kind: "entity", id: point.id });
+  });
+
+  it("a closed group is picked whole; an opened group lets you pick inside it (TrenchBroom)", () => {
+    const brush = group.primitives[0]!;
+    expect(isContainerEntity(doc, group.id)).toBe(false);
+    expect(selectionTarget(doc, { entityId: group.id, brushId: brush.id })).toEqual({ kind: "entity", id: group.id });
+    setOpenGroups(new Set(["2"]));
+    try {
+      expect(isContainerEntity(doc, group.id)).toBe(true);
+      expect(selectionTarget(doc, { entityId: group.id, brushId: brush.id })).toEqual({ kind: "brush", id: brush.id });
+    } finally {
+      setOpenGroups(new Set());
+    }
+  });
+
+  it("expands a selected group to its member entities, nested groups included", () => {
+    const nested: MapDoc = parseMap(`{
+"classname" "worldspawn"
+}
+{
+"classname" "func_group"
+"_tb_type" "_tb_group"
+"_tb_id" "7"
+}
+{
+"classname" "func_group"
+"_tb_type" "_tb_group"
+"_tb_id" "8"
+"_tb_group" "7"
+}
+{
+"classname" "light"
+"origin" "0 0 0"
+"_tb_group" "8"
+}
+`);
+    const outer = nested.entities[1]!;
+    const all = expandSelection(nested, { entities: new Set([outer.id]), brushes: new Set() });
+    expect([...all.entities].sort()).toEqual([nested.entities[1]!.id, nested.entities[2]!.id, nested.entities[3]!.id].sort());
+    expect(selectionTarget(nested, { entityId: nested.entities[3]!.id })).toEqual({ kind: "entity", id: outer.id });
   });
 
   it("clicking a brush of a real brush entity selects the whole entity", () => {

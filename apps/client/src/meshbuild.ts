@@ -83,6 +83,8 @@ export interface BuiltScene {
   objectBounds: Map<string, Bounds>;
   /** Brush edges per layer, as pairs of xyz points (each edge once), for the 2D views. */
   edges: Map<string, Float32Array>;
+  /** The layer each entity is in, by entity id. */
+  layerOf: Map<string, string>;
   stats: SceneStats;
 }
 
@@ -92,6 +94,8 @@ export interface BuildInput {
   sizeOf: (texture: string) => TextureSize;
   entityDefs?: EntityIndex;
   defaultColor?: [number, number, number];
+  /** Entities and brushes hidden in this view (View › Hide), by id. */
+  hidden?: Set<string>;
 }
 
 export function collectTextureNames(doc: MapDoc): string[] {
@@ -136,6 +140,8 @@ export function buildScene(input: BuildInput): BuiltScene {
 
   const acc = new Map<string, Map<string, Accumulator>>();
   const edgeAcc = new Map<string, number[]>();
+  const layerOf = new Map<string, string>();
+  const hidden = input.hidden;
   const objectBounds = new Map<string, Bounds>();
   const points: PointMarker[] = [];
   const problems: ProblemEntry[] = [];
@@ -165,9 +171,12 @@ export function buildScene(input: BuildInput): BuiltScene {
     const type = getProperty(entity, "_tb_type");
     const name = classname(entity) ?? "(no classname)";
     const layerId = entityLayer[entityIndex]!;
+    layerOf.set(entity.id, layerId);
     if (!isHelperEntity(type)) stats.entities++;
+    if (hidden?.has(entity.id)) return;
 
     entity.primitives.forEach((prim, primitiveIndex) => {
+      if (hidden?.has(prim.id)) return;
       if (prim.kind === "opaque") {
         stats.opaquePrimitives++;
         return;
@@ -301,5 +310,5 @@ export function buildScene(input: BuildInput): BuiltScene {
   const edges = new Map<string, Float32Array>();
   for (const [layerId, list] of edgeAcc) edges.set(layerId, new Float32Array(list));
 
-  return { layers, batches, points, problems, bounds, entityBounds, objectBounds, edges, stats };
+  return { layers, batches, points, problems, bounds, entityBounds, objectBounds, edges, layerOf, stats };
 }

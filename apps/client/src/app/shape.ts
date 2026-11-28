@@ -27,10 +27,11 @@ import {
   type Entity,
   type Vec3,
 } from "@gullymop/mapcore";
-import { isContainerEntity } from "../selection";
+import { expandSelection, isContainerEntity } from "../selection";
 import { VIEW_AXES, snap, type PaneKind } from "../views";
 import { selectionBounds, setSelection, viewer } from "./controller";
 import { newBrushTexture, step } from "./edit";
+import { newObjectTarget } from "./organize";
 import * as S from "./store";
 
 /**
@@ -48,7 +49,7 @@ export interface OwnedBrush {
 export function selectedBrushes(): OwnedBrush[] {
   const doc = S.currentDoc.value;
   if (!doc) return [];
-  const sel = S.selection.value;
+  const sel = expandSelection(doc, S.selection.value);
   const out: OwnedBrush[] = [];
   for (const e of doc.entities) {
     const whole = sel.entities.has(e.id) && !isContainerEntity(doc, e.id);
@@ -63,7 +64,8 @@ export function selectedBrushes(): OwnedBrush[] {
 export function selectedPoints(): Entity[] {
   const doc = S.currentDoc.value;
   if (!doc) return [];
-  return doc.entities.filter((e) => S.selection.value.entities.has(e.id) && e.primitives.length === 0 && getProperty(e, "origin") !== undefined);
+  const sel = expandSelection(doc, S.selection.value);
+  return doc.entities.filter((e) => sel.entities.has(e.id) && e.primitives.length === 0 && getProperty(e, "origin") !== undefined);
 }
 
 function editable(): boolean {
@@ -394,15 +396,15 @@ export function writeBrushes(brushes: Brush[]): void {
 /** Enter in the brush tool: a new brush from the convex hull of the placed points. */
 export function buildBrushFromPoints(): void {
   const doc = S.currentDoc.value;
-  const world = doc?.entities[0];
-  if (!doc || !world || !editable()) return;
+  const target = newObjectTarget();
+  if (!doc || !target || !editable()) return;
   const pts = S.brushPoints.value;
   const b = brushFromPoints(pts, [], newBrushTexture(), doc.format);
   if (!b) {
     S.notify("info", "Those points do not enclose a volume yet. Place at least four points that are not all on one plane.");
     return;
   }
-  step1((d) => swapBrushes(d, [], [{ entityId: world.id, primitive: b }]));
+  step1((d) => swapBrushes(d, [], [{ entityId: target.entityId, primitive: b }]));
   S.brushPoints.value = [];
   setSelection({ entities: new Set(), brushes: new Set([b.id]) });
 }

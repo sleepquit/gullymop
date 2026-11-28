@@ -2,6 +2,9 @@ import type { JSX } from "preact";
 import { ACTIONS, MENUS, keysFor, type MenuItem } from "../app/actions";
 import * as S from "../app/store";
 import { formatChord } from "../keymap";
+import { useState } from "preact/hooks";
+import { replaceTexture } from "../app/organize";
+import { collectTextureNames } from "../meshbuild";
 import { Preferences } from "./Preferences";
 import { Dialog } from "./widgets";
 
@@ -26,8 +29,104 @@ function flatten(items: MenuItem[]): string[] {
   return items.flatMap((i) => (i === "-" ? [] : typeof i === "string" ? [i] : flatten(i.items)));
 }
 
+function PromptDialog(): JSX.Element | null {
+  const p = S.prompt.value;
+  const [value, setValue] = useState(p?.value ?? "");
+  if (!p) return null;
+  const close = (): void => {
+    S.prompt.value = null;
+  };
+  const ok = (): void => {
+    p.ok(value);
+    close();
+  };
+  return (
+    <Dialog
+      title={p.title}
+      onClose={close}
+      width={380}
+      buttons={
+        <>
+          <button type="button" class="btn" onClick={close}>
+            Cancel
+          </button>
+          <button type="button" class="btn primary" onClick={ok}>
+            OK
+          </button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          ok();
+        }}
+      >
+        <label class="stack">
+          {p.label}
+          <input class="field" value={value} autoFocus onInput={(e) => setValue((e.currentTarget as HTMLInputElement).value)} />
+        </label>
+      </form>
+    </Dialog>
+  );
+}
+
+function ReplaceTextureDialog(props: { onClose: () => void }): JSX.Element {
+  const names = S.currentDoc.value ? collectTextureNames(S.currentDoc.value).sort() : [];
+  const [from, setFrom] = useState(names[0] ?? "");
+  const [to, setTo] = useState(S.currentTexture.value ?? "");
+  const [result, setResult] = useState("");
+  const scope = S.selection.value.brushes.size + S.selection.value.entities.size > 0 ? "the selection" : "the whole map";
+  return (
+    <Dialog
+      title="Replace Texture"
+      onClose={props.onClose}
+      width={460}
+      buttons={
+        <>
+          <button type="button" class="btn" onClick={props.onClose}>
+            Close
+          </button>
+          <button
+            type="button"
+            class="btn primary"
+            disabled={!from || !to.trim()}
+            onClick={() => {
+              const n = replaceTexture(from, to.trim());
+              setResult(n ? `Replaced on ${n} face${n === 1 ? "" : "s"}.` : "No faces use that texture here.");
+            }}
+          >
+            Replace
+          </button>
+        </>
+      }
+    >
+      <p class="hint">Replaces a texture on every face in {scope}.</p>
+      <label class="stack">
+        Replace
+        <select class="field" value={from} onChange={(e) => setFrom((e.currentTarget as HTMLSelectElement).value)}>
+          {names.map((n) => (
+            <option value={n}>{n}</option>
+          ))}
+        </select>
+      </label>
+      <label class="stack">
+        With
+        <input class="field mono" list="texture-names" value={to} onInput={(e) => setTo((e.currentTarget as HTMLInputElement).value)} />
+        <datalist id="texture-names">
+          {names.map((n) => (
+            <option value={n} />
+          ))}
+        </datalist>
+      </label>
+      {result ? <p>{result}</p> : null}
+    </Dialog>
+  );
+}
+
 export function Dialogs(): JSX.Element | null {
   const d = S.dialog.value;
+  if (S.prompt.value) return <PromptDialog key={`${S.prompt.value.title}:${S.prompt.value.value}`} />;
   const close = (): void => {
     S.dialog.value = null;
   };
@@ -36,7 +135,11 @@ export function Dialogs(): JSX.Element | null {
     const mapControls = [...ACTIONS.values()].filter((a) => !inMenus.has(a.id) && keysFor(a).length);
     return (
       <Dialog title="Keyboard and Mouse" onClose={close} width={720} buttons={<button type="button" class="btn" onClick={close}>Close</button>}>
-        <p class="hint">These follow TrenchBroom's defaults, so your hands already know them.</p>
+        <p class="hint">
+          These follow TrenchBroom's defaults, so your hands already know them. Browsers keep a few keys for their tabs (Ctrl+T, Ctrl+Page Up/Down);
+          where that matters a second binding is listed first, and in full screen (the button at the right of the title bar) the original keys work too.
+          Change any of them in File › Preferences › Keyboard.
+        </p>
         <table class="shortcut-table">
           <tbody>
             <tr>
@@ -83,6 +186,7 @@ export function Dialogs(): JSX.Element | null {
     );
   }
   if (d === "preferences") return <Preferences onClose={close} />;
+  if (d === "replaceTexture") return <ReplaceTextureDialog onClose={close} />;
   if (d === "about") {
     return (
       <Dialog title="About Gullymop" onClose={close} buttons={<button type="button" class="btn" onClick={close}>Close</button>}>

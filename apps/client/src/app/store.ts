@@ -82,6 +82,12 @@ export const rotateAxis = signal<0 | 1 | 2>(2);
 /** Bounds of the most recent selection; new brushes drawn in 2D take their depth from it. */
 export const lastSelectionBounds = signal<Bounds | null>(null);
 export const hiddenLayers = signal<Set<string>>(new Set());
+/** Objects hidden with View › Hide / Isolate (just for you, like layer visibility). */
+export const hiddenObjects = signal<Set<string>>(new Set());
+/** Layer new brushes and entities go into (TrenchBroom's current layer). */
+export const currentLayer = signal<string>("default");
+/** `_tb_id` of the open group, if any. */
+export const openGroupId = signal<string | null>(null);
 export const textureStats = signal({ used: 0, found: 0 });
 /** TrenchBroom's "current material": what new brushes get. */
 export const currentTexture = signal<string | undefined>(undefined);
@@ -200,4 +206,9 @@ export interface ContextMenuItem {
 export const contextMenu = signal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
 
 /** UI dialogs. */
-export const dialog = signal<null | "shortcuts" | "about" | "preferences">(null);
+export const dialog = signal<null | "shortcuts" | "about" | "preferences" | "replaceTexture">(null);
+/** A one-line text prompt (rename layer or group, new layer name). */
+export const prompt = signal<{ title: string; label: string; value: string; ok: (v: string) => void } | null>(null);
+
+/** Where the mouse last was over a map view (for paste and the view's context menu). Not reactive. */
+export const mouse: { pane: PaneKind | null; x: number; y: number } = { pane: null, x: 0, y: 0 };

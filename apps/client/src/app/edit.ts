@@ -10,7 +10,7 @@ import {
   setProperty,
   setTexture,
 } from "@gullymop/doc";
-import { createBoxBrush, flattenEntityDef, formatNumber, isPointEntity, type Bounds, type Vec3 } from "@gullymop/mapcore";
+import { createBoxBrush, flattenEntityDef, formatNumber, getProperty, isPointEntity, type Bounds, type Vec3 } from "@gullymop/mapcore";
 import { collectTextureNames } from "../meshbuild";
 import {
   duplicateObjects,
@@ -22,10 +22,11 @@ import {
   selectionToMapText,
   type NewObjects,
 } from "../objects";
-import { emptySelection, isContainerEntity, isEmpty, movableIds, type Selection } from "../selection";
+import { emptySelection, getOpenGroups, isContainerEntity, isEmpty, movableIds, type Selection } from "../selection";
 import { VIEW_AXES, axisVector, nextGrid, snap, type PaneKind } from "../views";
 import { selectionBounds, setSelection, updateHighlights, viewer } from "./controller";
 import { applyTextureToFaces } from "./faces";
+import { newObjectTarget } from "./organize";
 import * as S from "./store";
 
 /**
@@ -179,7 +180,11 @@ function allObjects(): Selection {
   const hidden = S.hiddenLayers.value;
   const layerOf = new Map<string, string>();
   for (const p of scene.points) layerOf.set(p.entityId, p.layerId);
+  const open = getOpenGroups();
   for (const e of doc.entities) {
+    // Things inside a closed group are selected through the group.
+    const parent = getProperty(e, "_tb_group");
+    if (parent !== undefined && !open.has(parent)) continue;
     if (isContainerEntity(doc, e.id)) {
       for (const p of e.primitives) if (scene.objectBounds.has(p.id)) sel.brushes.add(p.id);
     } else if (e.primitives.length > 0 || scene.objectBounds.has(e.id)) {
@@ -276,9 +281,9 @@ export async function paste(atOriginal: boolean): Promise<void> {
   }
   let objects = parsed.objects;
   if (!atOriginal) {
-    // Keep TrenchBroom's habit loosely: put the paste where you are looking, on the grid.
+    // As in TrenchBroom: on the surface under the mouse in 3D, under the cursor in 2D; else where the 3D view looks.
     const before = boundsOfObjects(objects);
-    const target = viewTarget();
+    const target = mouseTarget() ?? viewTarget();
     if (before && target) {
       const g = step();
       const delta: Vec3 = [
@@ -310,6 +315,17 @@ function boundsOfObjects(o: NewObjects): Bounds | null {
   return { min, max };
 }
 
+/** The point under the mouse in the last map view it was over. */
+export function mouseTarget(): Vec3 | null {
+  const m = S.mouse;
+  if (!m.pane || !viewer.paneAt(m.x, m.y)) return null;
+  if (m.pane === "3d") return viewer.pickAll("3d", m.x, m.y)[0]?.point ?? null;
+  const p = viewer.worldAt2D(m.pane, m.x, m.y);
+  const b = S.lastSelectionBounds.value;
+  if (p && b) p[VIEW_AXES[m.pane].normal] = b.min[VIEW_AXES[m.pane].normal];
+  return p;
+}
+
 /** Where new things go when there is no mouse position: what the 3D camera looks at. */
 export function viewTarget(): Vec3 | null {
   const r = viewer.paneRect("3d");
@@ -336,10 +352,10 @@ export function newBrushTexture(): string {
 export function createBrush(bounds: Bounds): void {
   const session = S.session.value;
   const doc = S.currentDoc.value;
-  const world = doc?.entities[0];
-  if (!session || !doc || !world || !editable()) return;
+  const target = newObjectTarget();
+  if (!session || !doc || !target || !editable()) return;
   const brush = createBoxBrush(bounds.min, bounds.max, newBrushTexture(), { format: doc.format });
-  insertAndSelect({ primitives: [{ entityId: world.id, primitive: brush }], entities: [] });
+  insertAndSelect({ primitives: [{ entityId: target.entityId, primitive: brush }], entities: [] });
 }
 
 /** Adds a point entity (from the entity browser) at a point, snapped to the grid. */
@@ -356,7 +372,7 @@ export function createPointEntity(cls: string, at?: Vec3): void {
   // Sit on the surface: lift by the bottom of the entity's box.
   const lift = def?.size ? -def.size.min[2] : 0;
   const origin: Vec3 = [snap(where[0], g), snap(where[1], g), snap(where[2] + lift, g)];
-  const properties: Array<[string, string]> = [["classname", cls], ["origin", origin.map(formatNumber).join(" ")]];
+  const properties: Array<[string, string]> = [["classname", cls], ["origin", origin.map(formatNumber).join(" ")], ...(newObjectTarget()?.props ?? [])];
   const id = globalThis.crypto.randomUUID();
   session.undo.stopCapturing();
   addEntity(session.doc, { id, properties, primitives: [] });

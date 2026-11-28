@@ -69,7 +69,14 @@ export function Editor(): JSX.Element {
           type="button"
           aria-label="Full screen"
           title="Full screen"
-          onClick={() => (document.fullscreenElement ? void document.exitFullscreen() : void document.documentElement.requestFullscreen())}
+          onClick={() => {
+            if (document.fullscreenElement) {
+              void document.exitFullscreen();
+              return;
+            }
+            // In full screen the browser can hand over keys it normally keeps (Ctrl+T, Ctrl+Page Up/Down, Esc).
+            void document.documentElement.requestFullscreen().then(() => (navigator as Navigator & { keyboard?: { lock?: () => Promise<void> } }).keyboard?.lock?.());
+          }}
         >
           <span class="maximize-glyph" />
         </button>
