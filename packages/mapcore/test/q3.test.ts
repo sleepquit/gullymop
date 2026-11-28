@@ -84,3 +84,21 @@ describe("turning and mirroring Quake 3 primitives", () => {
     expect(computeBrushGeometry(brushDefAsBrush("b", parseBrushDef(plain)!)).valid).toBe(false);
   });
 });
+
+describe("editing Quake 3 primitives", () => {
+  it("moves single patch control points", async () => {
+    const { patchPoints, setPatchPoints } = await import("../src");
+    expect(patchPoints(PATCH)).toHaveLength(9);
+    const out = setPatchPoints(PATCH, new Map([[4, [32, 32, 48] as [number, number, number]]]))!;
+    expect(patchPoints(out)[4]).toEqual([32, 32, 48]);
+    expect(patchPoints(out)[3]).toEqual([32, 0, 32]);
+    expect(parsePatch(out)!.points[1]![1]!.slice(3)).toEqual([0.5, 0.5]);
+  });
+  it("turns a brush primitive into an ordinary brush", async () => {
+    const { brushDefToBrush } = await import("../src");
+    const b = brushDefToBrush(BRUSHDEF, "x")!;
+    expect(computeBrushGeometry(b).valid).toBe(true);
+    expect(new Set(b.faces.map((f) => f.id)).size).toBe(6);
+    expect(b.faces[0]!.texture).toBe("base/wall");
+  });
+});

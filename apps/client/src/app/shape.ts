@@ -29,6 +29,7 @@ import {
   type Entity,
   type Vec3,
   transformOpaque,
+  brushDefToBrush,
 } from "@gullymop/mapcore";
 import { expandSelection, isContainerEntity } from "../selection";
 import { VIEW_AXES, snap, type PaneKind } from "../views";
@@ -463,10 +464,41 @@ export function moveCorners(originals: OwnedBrush[], moves: Array<{ from: Vec3; 
 }
 
 /** Writes brushes from a vertex drag (inside the drag's undo step). */
-export function writeBrushes(brushes: Brush[]): void {
+export function writeBrushes(brushes: Brush[], raws: Array<{ id: string; raw: string }> = []): void {
   const session = S.session.value;
   if (!session) return;
-  session.doc.transact(() => replaceBrushes(session.doc, brushes), LOCAL_ORIGIN);
+  session.doc.transact(() => {
+    if (brushes.length) replaceBrushes(session.doc, brushes);
+    for (const o of raws) setPrimitiveRaw(session.doc, o.id, o.raw);
+  }, LOCAL_ORIGIN);
+}
+
+/**
+ * Edit › Convert Brush Primitives to Brushes: the selected Quake 3 brush
+ * primitives become ordinary brushes (same shape and textures, alignment
+ * reset), so the vertex, clip and CSG tools can work on them.
+ */
+export function convertBrushPrimitives(): void {
+  const doc = S.currentDoc.value;
+  const session = S.session.value;
+  if (!doc || !session || !editable()) return;
+  const sel = expandSelection(doc, S.selection.value);
+  const swaps: Array<{ old: string; entityId: string; brush: Brush }> = [];
+  for (const e of doc.entities) {
+    const whole = sel.entities.has(e.id) && !isContainerEntity(doc, e.id);
+    for (const p of e.primitives) {
+      if (p.kind !== "opaque" || !(whole || sel.brushes.has(p.id))) continue;
+      const b = brushDefToBrush(p.raw, globalThis.crypto.randomUUID());
+      if (b && computeBrushGeometry(b).valid) swaps.push({ old: p.id, entityId: e.id, brush: b });
+    }
+  }
+  if (swaps.length === 0) {
+    S.notify("info", "Select Quake 3 brush primitives (brushDef) to convert.");
+    return;
+  }
+  step1((y) => swapBrushes(y, swaps.map((s) => s.old), swaps.map((s) => ({ entityId: s.entityId, primitive: s.brush }))));
+  setSelection({ entities: new Set(), brushes: new Set(swaps.map((s) => s.brush.id)) });
+  S.notify("info", `Converted ${swaps.length} brush primitive${swaps.length === 1 ? "" : "s"}; their texture alignment starts fresh.`);
 }
 
 // ---- brush tool ---------------------------------------------------------------------------------------

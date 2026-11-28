@@ -249,7 +249,7 @@ function applyDoc(doc: MapDoc, keepCamera: boolean): void {
     }),
   );
   if (!keepCamera && scene.stats.opaquePrimitives > 0) {
-    S.logMessage("info", `${scene.stats.opaquePrimitives} Quake 3 patch or brush-primitive object(s): drawn and kept exactly as written; they move, turn, flip and scale with the selection, but vertex, clip and CSG tools leave them alone.`);
+    S.logMessage("info", `${scene.stats.opaquePrimitives} Quake 3 patch or brush-primitive object(s): drawn and kept exactly as written; they move, turn, flip and scale with the selection, patch control points are Vertex tool handles, and Edit › Convert Brush Primitives to Brushes opens brushDefs to the other tools.`);
   }
   let hidden = S.hiddenLayers.value;
   if (keepCamera) {

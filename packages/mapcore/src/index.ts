@@ -94,4 +94,4 @@ export {
   type FaceAttributes,
 } from "./uv";
 export { entityAngles, modelAttribute, parseBsp, parseHlMdl, parseMd2, parseMd3, parseMdl, type BspModel, type HlModel, resolveModel, type AliasModel, type ModelPart, type ModelRef, type MultiModel } from "./models";
-export { brushDefAsBrush, brushDefTexCoords, parseBrushDef, parsePatch, tessellatePatch, transformOpaque, translateOpaque, type BrushDefFace, type PatchDef, type PatchMesh } from "./q3";
+export { brushDefAsBrush, brushDefTexCoords, parseBrushDef, parsePatch, brushDefToBrush, patchPoints, setPatchPoints, tessellatePatch, transformOpaque, translateOpaque, type BrushDefFace, type PatchDef, type PatchMesh } from "./q3";

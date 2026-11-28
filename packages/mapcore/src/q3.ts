@@ -263,3 +263,58 @@ export function transformOpaque(raw: string, map: (p: Vec3) => Vec3, mirrored = 
 export function translateOpaque(raw: string, delta: Vec3, format?: (n: number) => string): string | null {
   return transformOpaque(raw, (p) => [p[0] + delta[0], p[1] + delta[1], p[2] + delta[2]], false, format);
 }
+
+/** Control point positions of a patch, in file order (column by column). */
+export function patchPoints(raw: string): Vec3[] {
+  const p = parsePatch(raw);
+  return p ? p.points.flatMap((col) => col.map((q) => [q[0]!, q[1]!, q[2]!] as Vec3)) : [];
+}
+
+/** Moves some of a patch's control points (by file-order index), keeping the rest of the text. */
+export function setPatchPoints(raw: string, moves: Map<number, Vec3>, format: (n: number) => string = (n) => String(Math.round(n * 1e6) / 1e6)): string | null {
+  if (!/\bpatchDef[23]\b/.test(raw)) return null;
+  let index = -1;
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < raw.length; ) {
+    const c = raw[i]!;
+    if (c === '"') {
+      const end = raw.indexOf('"', i + 1);
+      const stop = end < 0 ? raw.length : end + 1;
+      out += raw.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (c === "(") {
+      depth++;
+      if (depth === 3) {
+        const close = raw.indexOf(")", i);
+        const inner = close < 0 ? "" : raw.slice(i + 1, close);
+        const parts = inner.trim().split(/\s+/);
+        if (close > 0 && !inner.includes("(") && parts.length === 5) {
+          index++;
+          const to = moves.get(index);
+          out += to ? `( ${[...to.map(format), parts[3], parts[4]].join(" ")} )` : raw.slice(i, close + 1);
+          i = close + 1;
+          depth--;
+          continue;
+        }
+      }
+    } else if (c === ")") depth--;
+    out += c;
+    i++;
+  }
+  return index >= 0 ? out : null;
+}
+
+/**
+ * A brush primitive as an ordinary brush, for the tools that reshape brushes
+ * (vertex, clip, CSG). Its texture names are kept; alignment starts fresh,
+ * since brush primitive texture matrices have no exact Standard equivalent.
+ */
+export function brushDefToBrush(raw: string, id: string): import("./types").Brush | null {
+  const faces = parseBrushDef(raw);
+  if (!faces) return null;
+  const b = brushDefAsBrush(id, faces);
+  return { ...b, faces: b.faces.map((f, i) => ({ ...f, id: `${id}-${i}` })) };
+}

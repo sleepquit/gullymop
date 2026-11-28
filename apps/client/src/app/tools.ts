@@ -1,4 +1,4 @@
-import { brushFromPoints, computeBrushGeometry, convexHull, facePolygons, shearMatrix, about, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
+import { brushFromPoints, computeBrushGeometry, convexHull, facePolygons, formatNumber, patchPoints, setPatchPoints, shearMatrix, about, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
 import { claim, claimedBy, selectedIds } from "./claims";
 import type { PaneRect } from "../viewer";
 import { VIEW_AXES, snap, type PaneKind, type View2D } from "../views";
@@ -41,7 +41,8 @@ export function toggleTool(t: S.Tool): void {
     S.notify("info", S.session.value ? "Spectators cannot use editing tools." : "Start a room with this map to use the editing tools.");
     return;
   }
-  if (NEEDS_BRUSHES.includes(t) && Sh.selectedBrushes().length === 0) {
+  // The vertex tool also edits Quake 3 patch control points.
+  if (NEEDS_BRUSHES.includes(t) && Sh.selectedBrushes().length === 0 && !(t === "vertex" && Sh.selectedOpaque().some((o) => /\bpatchDef[23]\b/.test(o.raw)))) {
     S.notify("info", `Select one or more brushes first, then use the ${TITLES[t]}.`);
     return;
   }
@@ -96,6 +97,8 @@ interface Handle {
   at: Vec3;
   /** The brush corners that move with it. */
   corners: Vec3[];
+  /** Quake 3 patch control points that move with it (patch id, file-order index). */
+  patch?: Array<{ id: string; index: number }>;
 }
 
 function handles(): Handle[] {
@@ -121,6 +124,17 @@ function handles(): Handle[] {
         const c = f.vertices.reduce<Vec3>((s, v) => [s[0] + v[0], s[1] + v[1], s[2] + v[2]], [0, 0, 0]).map((x) => x / f.vertices.length) as Vec3;
         out.set(key(c), { at: c, corners: f.vertices });
       }
+    }
+  }
+  // Quake 3 patches: their control points are vertex handles too.
+  if (t === "vertex") {
+    for (const o of Sh.selectedOpaque()) {
+      patchPoints(o.raw).forEach((p, index) => {
+        const k = key(p);
+        const h = out.get(k) ?? { at: p, corners: [] };
+        (h.patch ??= []).push({ id: o.id, index });
+        out.set(k, h);
+      });
     }
   }
   return [...out.values()];
@@ -221,7 +235,7 @@ highlightHooks.push(refreshToolOverlay);
 
 export type ToolDrag =
   | SW.CapDrag
-  | { kind: "handles"; pane: PaneKind; originals: Sh.OwnedBrush[]; grabbed: Handle; moving: Handle[]; plane: { normal: Vec3; point: Vec3 }; applied: Vec3; started: boolean }
+  | { kind: "handles"; pane: PaneKind; originals: Sh.OwnedBrush[]; patches: Array<{ id: string; raw: string }>; grabbed: Handle; moving: Handle[]; plane: { normal: Vec3; point: Vec3 }; applied: Vec3; started: boolean }
   | { kind: "clip-point"; index: number; pane: PaneKind }
   | { kind: "center"; pane: PaneKind }
   | { kind: "rotate"; pane: PaneKind; source: Sh.TransformSource; center: Vec3; axis: 0 | 1 | 2; startAngle: number; startX: number; applied: number; started: boolean }
@@ -289,7 +303,7 @@ function toolPress(pane: PaneRect, e: PointerEvent): ToolDrag | "handled" | null
     const moving = hs.filter((x2) => sel.has(key(x2.at)));
     const [fx, fy] = viewer.horizontalForward();
     const normal: Vec3 = pane.kind === "3d" ? (e.altKey ? [-fx, -fy, 0] : [0, 0, 1]) : viewPlaneNormal(pane.kind);
-    return { kind: "handles", pane: pane.kind, originals: Sh.selectedBrushes(), grabbed: h, moving, plane: { normal, point: h.at }, applied: [0, 0, 0], started: false };
+    return { kind: "handles", pane: pane.kind, originals: Sh.selectedBrushes(), patches: Sh.selectedOpaque(), grabbed: h, moving, plane: { normal, point: h.at }, applied: [0, 0, 0], started: false };
   }
 
   if (t === "clip") {
@@ -401,14 +415,26 @@ export function toolPointerMove(d: ToolDrag, e: PointerEvent): void {
       const delta: Vec3 = [target[0] - d.grabbed.at[0], target[1] - d.grabbed.at[1], target[2] - d.grabbed.at[2]];
       if (delta.every((v, i) => v === d.applied[i])) return;
       const moves = d.moving.flatMap((h) => h.corners.map((c) => ({ from: c, to: [c[0] + delta[0], c[1] + delta[1], c[2] + delta[2]] as Vec3 })));
-      const result = Sh.moveCorners(d.originals, moves);
+      const result = moves.length ? Sh.moveCorners(d.originals, moves) : [];
       if (!result) return; // keep the last valid shape
+      // Patch control points move freely (a patch cannot become invalid).
+      const perPatch = new Map<string, Map<number, Vec3>>();
+      for (const h of d.moving) {
+        for (const ref of h.patch ?? []) {
+          const m = perPatch.get(ref.id) ?? new Map<number, Vec3>();
+          m.set(ref.index, [h.at[0] + delta[0], h.at[1] + delta[1], h.at[2] + delta[2]]);
+          perPatch.set(ref.id, m);
+        }
+      }
+      const patchRaws = d.patches
+        .filter((o) => perPatch.has(o.id))
+        .map((o) => ({ id: o.id, raw: setPatchPoints(o.raw, perPatch.get(o.id)!, (n) => formatNumber(Math.round(n * 1000) / 1000)) }));
       if (!d.started) {
         startGroup();
         d.started = true;
       }
       d.applied = delta;
-      Sh.writeBrushes(result);
+      Sh.writeBrushes(result, patchRaws.filter((o): o is { id: string; raw: string } => o.raw !== null));
       S.handleSelection.value = new Set(d.moving.map((h) => key([h.at[0] + delta[0], h.at[1] + delta[1], h.at[2] + delta[2]])));
       break;
     }

@@ -56,9 +56,11 @@ as single values, losing per-face merging.
 
 ## Format and compatibility
 
-- Vertex, clip and CSG editing of Quake 3 patches and brush primitives
-  (they are drawn, kept exactly, and move, turn, flip and scale; a turned
-  brush primitive keeps its texture matrix, so its texture does not turn).
+Done: Quake 3 patches and brush primitives are drawn and kept byte for
+byte, move/turn/flip/scale with the selection, patch control points are
+Vertex tool handles, and brush primitives can be converted to ordinary
+brushes (alignment reset) for the clip and CSG tools. A turned brush
+primitive keeps its texture matrix, so its texture does not turn with it.
 
 ## Project
 
