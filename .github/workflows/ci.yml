@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # version comes from package.json "packageManager"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: Bundled server starts on plain Node
+        run: |
+          GULLYMOP_DATA_DIR=$RUNNER_TEMP/data PORT=8787 node apps/server/dist/main.js &
+          for i in $(seq 1 20); do curl -fs localhost:8787/api/health && break; sleep 0.5; done
+          curl -fs localhost:8787/ | grep -qi "<html"
+          kill %1
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t gullymop:ci .
+      - name: Container answers its health check
+        run: |
+          docker run -d --name gm -p 8787:8787 gullymop:ci
+          for i in $(seq 1 30); do curl -fs localhost:8787/api/health && break; sleep 1; done
+          curl -fs localhost:8787/api/health
+          docker rm -f gm

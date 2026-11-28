@@ -290,6 +290,53 @@ describe("persistence and expiry", () => {
     expect((await api("GET", `/api/rooms/${pinned.room.id}`)).status).toBe(200);
   });
 
+  it("drops a room's document from memory after everyone leaves, and loads it again on join", async () => {
+    const { room } = await createRoom({ name: "Sleeper", mapText: fixture("standard-basic.map") });
+    const live = server.manager.get(room.id)!;
+    const a = await connected(room.id);
+    setProperty(a.doc, toMapDoc(a.doc).entities[1]!.id, "light", "777");
+    await waitFor(() => getProperty(toMapDoc(live.doc).entities[1]!, "light") === "777");
+
+    const now = Date.now();
+    expect(server.manager.unloadIdle(now + 10 * 60_000)).toEqual([]); // still connected
+    for (const p of providers.splice(0)) p.destroy();
+    await waitFor(() => live.conns.size === 0);
+    expect(server.manager.unloadIdle(now)).toEqual([]); // starts the clock
+    expect(server.manager.unloadIdle(now + 60_000)).toEqual([]);
+    expect(server.manager.unloadIdle(now + 3 * 60_000)).toEqual([room.id]);
+    expect(live.loaded).toBe(false);
+    // Leaving a changed room saves a checkpoint on the way out.
+    expect(live.meta.checkpoints?.at(-1)?.auto).toBe(true);
+
+    // Listings come from the saved stats and do not load the map.
+    const [listed] = (await api("GET", "/api/rooms")).body.rooms;
+    expect(listed).toMatchObject({ id: room.id, format: "standard" });
+    expect(server.manager.collectBlobs(Date.now() + 2 * 3_600_000)).toBe(0);
+    expect(live.loaded).toBe(false);
+    expect(server.manager.loadedCount).toBe(0);
+
+    const b = await connected(room.id);
+    expect(live.loaded).toBe(true);
+    expect(getProperty(toMapDoc(b.doc).entities[1]!, "light")).toBe("777");
+    // And collaboration still works on the reloaded document.
+    const c = await connected(room.id);
+    setProperty(b.doc, toMapDoc(b.doc).entities[1]!.id, "light", "778");
+    await waitFor(() => getProperty(toMapDoc(c.doc).entities[1]!, "light") === "778");
+  });
+
+  it("fills in stats for rooms saved before they existed, without keeping them loaded", async () => {
+    const { room } = await createRoom({ name: "Old" });
+    await server.close();
+    const metaPath = join(dir, "rooms", `${room.id}.json`);
+    const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+    delete meta.stats;
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(metaPath, JSON.stringify(meta));
+    server = await startIn(dir);
+    expect(server.manager.loadedCount).toBe(0);
+    expect(JSON.parse(readFileSync(metaPath, "utf8")).stats).toMatchObject({ format: "valve", entities: 2 });
+  });
+
   it("reports when a room will expire", async () => {
     await createRoom();
     const [room] = (await api("GET", "/api/rooms")).body.rooms;
@@ -474,6 +521,19 @@ describe("texture uploads", () => {
     expect(server.manager.collectBlobs(Date.now() + 2 * 3_600_000)).toBe(1);
     expect((await download(room.id, tk, first.body.hash)).status).toBe(404);
     expect((await download(room.id, tk, second.body.hash)).status).toBe(200);
+  });
+
+  it("keeps the textures of rooms that are not loaded", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const up = await upload(room.id, tk, "wall", PNG);
+    const live = server.manager.get(room.id)!;
+    const now = Date.now();
+    server.manager.unloadIdle(now);
+    expect(server.manager.unloadIdle(now + 3 * 60_000)).toEqual([room.id]);
+    expect(server.manager.collectBlobs(Date.now() + 2 * 3_600_000)).toBe(0);
+    expect(live.loaded).toBe(false);
+    expect((await download(room.id, tk, up.body.hash)).status).toBe(200);
   });
 
   it("never reads outside the blob folder, even if the shared list holds a hostile extension", async () => {

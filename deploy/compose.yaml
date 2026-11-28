@@ -1,0 +1,16 @@
+# docker compose -f deploy/compose.yaml up -d --build
+# Then put a reverse proxy with HTTPS in front (see Caddyfile / nginx.conf).
+services:
+  gullymop:
+    build: ..
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787" # only the proxy on this machine reaches it
+    environment:
+      GULLYMOP_TRUST_PROXY: "1"
+      # GULLYMOP_IDLE_DAYS: "7"
+      # GULLYMOP_MAX_ROOMS: "100"
+    volumes:
+      - gullymop-data:/data
+volumes:
+  gullymop-data:

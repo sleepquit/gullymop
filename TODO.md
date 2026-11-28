@@ -3,16 +3,15 @@
 Notes for picking the project up again. Roughly in priority order within each
 section. See README.md for what exists and docs/DESIGN.md for the design.
 
-## Next up: deployment
+## Deployment
 
-- Production start without `tsx` (compile the server, or run `tsx` under a
-  process manager); a single `pnpm build` + `start` path.
-- Reverse proxy examples (Caddy, nginx) with HTTPS and WebSocket upgrade;
-  document `GULLYMOP_TRUST_PROXY=1`.
-- systemd unit (or Docker/compose) and a note on running as a non-root user.
-- Backups: what in `data/` matters (`rooms/`, `blobs/`, `admins.json`,
-  `secret.key`).
-- Try it on a real small VPS and note memory use with a few busy rooms.
+Done: `pnpm build` + `pnpm start` on plain Node, Dockerfile and compose,
+systemd unit, Caddy and nginx examples, backup script, CI, idle rooms
+unloaded from memory, load test (see docs/DEPLOY.md). Still open:
+
+- Try it on a real small VPS (the load numbers are from a dev container).
+- A smaller in-memory form for big maps (about 27 KB per brush in Yjs today).
+- Optional metrics endpoint (Prometheus) beyond `/api/health`.
 
 ## Editor completeness
 

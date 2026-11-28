@@ -1,0 +1,10 @@
+# Caddy gets and renews the HTTPS certificate by itself.
+# Replace maps.example.com with your domain, point its DNS at this machine,
+# and run the server with GULLYMOP_TRUST_PROXY=1.
+maps.example.com {
+	encode zstd gzip
+	# WebSocket upgrades on /ws are proxied automatically.
+	reverse_proxy 127.0.0.1:8787
+	# Texture uploads are up to 4 MB by default (GULLYMOP_MAX_TEXTURE_BYTES)
+	# and room .map files up to 8 MB; Caddy has no body limit unless you set one.
+}

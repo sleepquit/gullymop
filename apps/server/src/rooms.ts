@@ -74,6 +74,32 @@ export interface RoomMeta {
   checkpoints?: CheckpointInfo[];
   /** Set when the owner lists the map in the public maps list. */
   publicMap?: PublicInfo;
+  /** Facts about the map, kept so listings need not load the document. */
+  stats?: RoomStats;
+}
+
+export interface RoomStats {
+  format: string;
+  entities: number;
+  brushes: number;
+  textures: number;
+  /** Texture files the map points at, so unused uploads can be collected. */
+  textureHashes: string[];
+}
+
+/** How long a room's document stays in memory after the last person leaves. */
+export const UNLOAD_AFTER_MS = 2 * 60 * 1000;
+
+function statsOf(doc: Y.Doc): RoomStats {
+  const r = roots(doc);
+  const manifest = textureManifest(doc);
+  return {
+    format: docFormat(doc),
+    entities: r.entities.size,
+    brushes: r.primitives.size,
+    textures: manifest.size,
+    textureHashes: [...new Set([...manifest.values()].map((e) => e.hash))],
+  };
 }
 
 export interface ConnInfo {
@@ -111,13 +137,52 @@ export class RoomError extends Error {
   }
 }
 
+/**
+ * A room's shared document is only held in memory while it is in use: it is
+ * read from disk the first time `doc` is touched, and the manager unloads it
+ * again once nobody has been connected for a while.
+ */
 export class Room {
-  readonly doc = new Y.Doc();
-  readonly awareness = new Awareness(this.doc);
+  private _doc: Y.Doc | null = null;
+  private _awareness: Awareness | null = null;
   readonly conns = new Map<WebSocket, ConnInfo>();
+  /** When the last connection left, while the document is still loaded. */
+  emptySince: number | null = null;
 
-  constructor(public meta: RoomMeta) {
-    this.awareness.setLocalState(null);
+  constructor(
+    public meta: RoomMeta,
+    /** Fills a fresh document from disk and wires it up (set by the manager). */
+    private loader: (room: Room, doc: Y.Doc) => void = () => {},
+  ) {}
+
+  get loaded(): boolean {
+    return this._doc !== null;
+  }
+
+  get doc(): Y.Doc {
+    if (!this._doc) {
+      const doc = new Y.Doc();
+      this._doc = doc;
+      this._awareness = new Awareness(doc);
+      this._awareness.setLocalState(null);
+      this.emptySince = null;
+      this.loader(this, doc);
+    }
+    return this._doc;
+  }
+
+  get awareness(): Awareness {
+    void this.doc;
+    return this._awareness!;
+  }
+
+  /** Drops the in-memory document (save it first). */
+  unload(): void {
+    this._awareness?.destroy();
+    this._doc?.destroy();
+    this._awareness = null;
+    this._doc = null;
+    this.emptySince = null;
   }
 
   /** Distinct people currently holding an editor seat. */
@@ -213,7 +278,10 @@ export class RoomManager {
     this.loadAll();
     this.sweeper = setInterval(() => this.sweepExpired(), 10 * 60 * 1000);
     this.sweeper.unref();
-    this.checkpointTimer = setInterval(() => this.autoCheckpoints(), 60 * 1000);
+    this.checkpointTimer = setInterval(() => {
+      this.autoCheckpoints();
+      this.unloadIdle();
+    }, 60 * 1000);
     this.checkpointTimer.unref();
   }
 
@@ -226,19 +294,30 @@ export class RoomManager {
       if (!file.endsWith(".json")) continue;
       try {
         const meta = JSON.parse(readFileSync(join(this.roomsDir, file), "utf8")) as RoomMeta;
-        const room = new Room(meta);
-        const statePath = join(this.roomsDir, `${meta.id}.ydoc`);
-        if (existsSync(statePath)) Y.applyUpdate(room.doc, readFileSync(statePath), "load");
-        this.attach(room);
+        const room = this.newRoom(meta);
         this.rooms.set(meta.id, room);
+        // Rooms saved before stats were kept: read the map once to fill them in.
+        if (!meta.stats) {
+          meta.stats = statsOf(room.doc);
+          this.writeAtomic(join(this.roomsDir, `${meta.id}.json`), JSON.stringify(meta));
+          room.unload();
+        }
       } catch (e) {
         console.error(`Skipping unreadable room file ${file}:`, e);
       }
     }
   }
 
-  private attach(room: Room): void {
-    room.doc.on("update", (_update: Uint8Array, origin: unknown) => {
+  private newRoom(meta: RoomMeta): Room {
+    return new Room(meta, (room, doc) => {
+      const statePath = join(this.roomsDir, `${room.meta.id}.ydoc`);
+      if (existsSync(statePath)) Y.applyUpdate(doc, readFileSync(statePath), "load");
+      this.attach(room, doc);
+    });
+  }
+
+  private attach(room: Room, doc: Y.Doc): void {
+    doc.on("update", (_update: Uint8Array, origin: unknown) => {
       if (origin === "load") return;
       room.meta.lastActivity = Date.now();
       this.scheduleSave(room);
@@ -272,7 +351,11 @@ export class RoomManager {
       this.saveTimers.delete(room.meta.id);
     }
     if (!this.rooms.has(room.meta.id)) return;
-    this.writeAtomic(join(this.roomsDir, `${room.meta.id}.ydoc`), Y.encodeStateAsUpdate(room.doc));
+    // An unloaded room's document is already on disk as it was last saved.
+    if (room.loaded) {
+      this.writeAtomic(join(this.roomsDir, `${room.meta.id}.ydoc`), Y.encodeStateAsUpdate(room.doc));
+      room.meta.stats = statsOf(room.doc);
+    }
     this.writeAtomic(join(this.roomsDir, `${room.meta.id}.json`), JSON.stringify(room.meta));
   }
 
@@ -322,10 +405,9 @@ export class RoomManager {
       meta.passwordHash = hash;
     }
 
-    const room = new Room(meta);
-    initDocFromMap(room.doc, map, INIT_ORIGIN);
-    this.attach(room);
+    const room = this.newRoom(meta);
     this.rooms.set(id, room);
+    initDocFromMap(room.doc, map, INIT_ORIGIN);
     this.saveNow(room);
     return { room, ownerKey };
   }
@@ -340,7 +422,7 @@ export class RoomManager {
       editors: room.editorIds().size,
       spectators: room.spectatorCount(),
       listed: meta.listed,
-      format: toMapDoc(room.doc).format,
+      format: room.loaded || !meta.stats ? docFormat(room.doc) : meta.stats.format,
       createdAt: meta.createdAt,
       lastActivity: meta.lastActivity,
       pinned: meta.pinned,
@@ -368,7 +450,7 @@ export class RoomManager {
     if (timer) clearTimeout(timer);
     this.saveTimers.delete(id);
     this.rooms.delete(id);
-    room.doc.destroy();
+    room.unload();
     for (const ext of ["json", "ydoc"]) rmSync(join(this.roomsDir, `${id}.${ext}`), { force: true });
     for (const cp of room.meta.checkpoints ?? []) rmSync(this.checkpointPath(id, cp.id), { force: true });
     return true;
@@ -454,6 +536,8 @@ export class RoomManager {
   autoCheckpoints(now = Date.now()): string[] {
     const made: string[] = [];
     for (const room of this.rooms.values()) {
+      // Unloaded rooms got their checkpoint when they were unloaded.
+      if (!room.loaded) continue;
       const last = room.meta.checkpoints?.at(-1);
       const since = now - (last?.at ?? room.meta.createdAt);
       const quiet = room.conns.size === 0 && now - room.meta.lastActivity >= 2 * 60 * 1000;
@@ -468,11 +552,51 @@ export class RoomManager {
     return made;
   }
 
+  /**
+   * Saves and drops the documents of rooms nobody has been connected to for
+   * UNLOAD_AFTER_MS, after taking the automatic checkpoint a quiet room gets.
+   */
+  unloadIdle(now = Date.now()): string[] {
+    const unloaded: string[] = [];
+    for (const room of this.rooms.values()) {
+      if (!room.loaded) continue;
+      if (room.conns.size > 0) {
+        room.emptySince = null;
+        continue;
+      }
+      room.emptySince ??= now;
+      if (now - room.emptySince < UNLOAD_AFTER_MS) continue;
+      try {
+        const last = room.meta.checkpoints?.at(-1);
+        if (room.meta.lastActivity > (last?.at ?? 0)) this.createCheckpoint(room, { auto: true, by: "auto" });
+      } catch (e) {
+        console.error(`Automatic checkpoint failed for room ${room.meta.id}:`, e);
+      }
+      try {
+        this.saveNow(room);
+      } catch (e) {
+        console.error(`Could not save room ${room.meta.id}; keeping it loaded:`, e);
+        continue;
+      }
+      room.unload();
+      unloaded.push(room.meta.id);
+    }
+    return unloaded;
+  }
+
+  /** How many rooms have their document in memory. */
+  get loadedCount(): number {
+    let n = 0;
+    for (const room of this.rooms.values()) if (room.loaded) n++;
+    return n;
+  }
+
   /** Every texture file some room still points at. */
   referencedHashes(): Set<string> {
     const hashes = new Set<string>();
     for (const room of this.rooms.values()) {
-      for (const entry of textureManifest(room.doc).values()) hashes.add(entry.hash);
+      if (room.loaded || !room.meta.stats) for (const entry of textureManifest(room.doc).values()) hashes.add(entry.hash);
+      else for (const h of room.meta.stats.textureHashes) hashes.add(h);
       for (const cp of room.meta.checkpoints ?? []) for (const h of cp.hashes) hashes.add(h);
     }
     return hashes;
@@ -512,16 +636,16 @@ export class RoomManager {
   publicSummary(room: Room): PublicMapSummary | null {
     const pub = room.meta.publicMap;
     if (!pub) return null;
-    const r = roots(room.doc);
+    const stats = room.loaded || !room.meta.stats ? statsOf(room.doc) : room.meta.stats;
     return {
       id: room.meta.id,
       name: room.meta.name,
       author: pub.author,
       license: pub.license,
-      format: docFormat(room.doc),
-      entities: r.entities.size,
-      brushes: r.primitives.size,
-      textures: textureManifest(room.doc).size,
+      format: stats.format,
+      entities: stats.entities,
+      brushes: stats.brushes,
+      textures: stats.textures,
       hasPassword: Boolean(room.meta.passwordHash),
       editors: room.editorIds().size,
       maxEditors: room.meta.maxEditors,
@@ -554,7 +678,7 @@ export class RoomManager {
     if (this.sweeper) clearInterval(this.sweeper);
     if (this.checkpointTimer) clearInterval(this.checkpointTimer);
     for (const room of this.rooms.values()) {
-      this.saveNow(room);
+      if (room.loaded) this.saveNow(room);
     }
     // From here on nothing is written (closing connections would otherwise schedule new saves).
     this.closed = true;

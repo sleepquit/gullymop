@@ -365,7 +365,12 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     const method = req.method ?? "GET";
 
     if (method === "GET" && path === "/api/health") {
-      return sendJson(res, 200, { ok: true, rooms: manager.count });
+      return sendJson(res, 200, {
+        ok: true,
+        rooms: manager.count,
+        loaded: manager.loadedCount,
+        memoryMB: Math.round(process.memoryUsage().rss / 1048576),
+      });
     }
     if (method === "GET" && path === "/api/config") {
       return sendJson(res, 200, {

@@ -59,15 +59,18 @@ pnpm --filter @gullymop/server dev      # API and WebSocket on http://localhost:
 pnpm --filter @gullymop/client dev      # the web app; Vite proxies /api and /ws to the server
 ```
 
-Open the address Vite prints. For a production-style run on one port, build the
-client and let the server serve it:
+Open the address Vite prints. For a production-style run on one port:
 
 ```sh
-pnpm --filter @gullymop/client build
-pnpm --filter @gullymop/server start    # serves apps/client/dist and the API on :8787
+pnpm build    # the web app into apps/client/dist, the server bundled into apps/server/dist
+pnpm start    # plain Node: serves the app, the API and /ws on :8787
 ```
 
-There is no deployment guide yet (HTTPS, process manager, backups); see TODO.md.
+## Deploying
+
+See [docs/DEPLOY.md](docs/DEPLOY.md): Docker or systemd, Caddy or nginx for
+HTTPS, backups, and how much memory to plan for. The files it uses are in
+[`deploy/`](deploy).
 
 ## Using it
 
@@ -93,7 +96,9 @@ lists every binding.
 
 Gullymop's own touches, all in *File › Preferences* (Ctrl+,):
 - The toolbar is **centered**; choose *Aligned left* for TrenchBroom's layout
-  (or right click the toolbar).
+  (or right click the toolbar). It can also sit at the **bottom** of the window.
+- The info panel (Chat, Console, Issues) can go **above the views** instead of
+  below (right click its tabs, or Preferences).
 - Each inspector tab can sit in a **left or right dock**: all left, all right,
   or some on each side. Use the arrow button by the tabs, right click a tab,
   or Preferences.
@@ -235,6 +240,7 @@ any room. Accounts are created on the server, not through the website:
 pnpm --filter @gullymop/server admin add <username>     # asks for a password (10+ characters); also resets one
 pnpm --filter @gullymop/server admin list
 pnpm --filter @gullymop/server admin remove <username>
+pnpm admin add <username>                               # the same, from the built bundle (pnpm build)
 ```
 
 Then open `/admin` on your server (nothing links to it) and sign in. While
@@ -277,7 +283,8 @@ The server reads these environment variables (all optional):
   properties are per key, and a delete beats a concurrent edit. Each user's
   undo tracks only their own changes.
 - The server keeps one Yjs document per room (saved to disk shortly after
-  changes), sends changes over a WebSocket, and keeps presence and chat on the
+  changes, and dropped from memory two minutes after the last person leaves),
+  sends changes over a WebSocket, and keeps presence and chat on the
   same socket. Join tickets are signed and expire after 12 hours; spectators
   can read but their edits are ignored.
 

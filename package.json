@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "test": "pnpm -r test",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm --filter @gullymop/client build && pnpm --filter @gullymop/server build",
+    "start": "node --enable-source-maps apps/server/dist/main.js",
+    "admin": "node apps/server/dist/cli.js"
   },
   "engines": {
     "node": ">=20"

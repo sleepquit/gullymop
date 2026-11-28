@@ -2,6 +2,7 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as awarenessProtocol from "y-protocols/awareness";
 import * as syncProtocol from "y-protocols/sync";
+import type * as Y from "yjs";
 import { WebSocket } from "ws";
 import type { ConnInfo, Room } from "./rooms";
 
@@ -15,7 +16,8 @@ const MESSAGE_AWARENESS = 1;
 /** Custom: chat. Client to server is a plain string; server to client is JSON. */
 const MESSAGE_CHAT = 2;
 
-const wired = new WeakSet<Room>();
+/** Documents whose listeners are set up (a room gets a new one each time it is loaded). */
+const wired = new WeakSet<Y.Doc>();
 
 function send(ws: WebSocket, message: Uint8Array): void {
   if (ws.readyState !== WebSocket.OPEN) return;
@@ -30,8 +32,8 @@ function broadcast(room: Room, message: Uint8Array): void {
 
 /** Registers room-wide listeners once per room. */
 function wireRoom(room: Room): void {
-  if (wired.has(room)) return;
-  wired.add(room);
+  if (wired.has(room.doc)) return;
+  wired.add(room.doc);
 
   room.doc.on("update", (update: Uint8Array) => {
     const enc = encoding.createEncoder();
@@ -135,7 +137,8 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
   ws.on("close", () => {
     clearInterval(ping);
     room.conns.delete(ws);
-    awarenessProtocol.removeAwarenessStates(room.awareness, [...info.awarenessIds], null);
+    // A deleted room has already dropped its document; do not load it again.
+    if (room.loaded) awarenessProtocol.removeAwarenessStates(room.awareness, [...info.awarenessIds], null);
     onActivity();
   });
 

@@ -1,0 +1,48 @@
+# /etc/systemd/system/gullymop.service
+# Assumes the repository is built at /opt/gullymop (pnpm install && pnpm build)
+# and runs as an unprivileged "gullymop" user:
+#   sudo useradd --system --home /var/lib/gullymop --shell /usr/sbin/nologin gullymop
+# Data lives in /var/lib/gullymop (StateDirectory below creates it).
+[Unit]
+Description=Gullymop collaborative map editor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gullymop
+Group=gullymop
+WorkingDirectory=/opt/gullymop
+ExecStart=/usr/bin/node --enable-source-maps apps/server/dist/main.js
+Environment=NODE_ENV=production
+Environment=PORT=8787
+Environment=HOST=127.0.0.1
+Environment=GULLYMOP_DATA_DIR=/var/lib/gullymop
+Environment=GULLYMOP_TRUST_PROXY=1
+# Optional overrides go in /etc/gullymop.env (see README "Configuration").
+EnvironmentFile=-/etc/gullymop.env
+StateDirectory=gullymop
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=3
+# The server saves rooms on SIGTERM; give it time.
+TimeoutStopSec=30
+LimitNOFILE=65536
+
+# Hardening: the process can only write its data directory.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
