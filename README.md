@@ -318,7 +318,9 @@ The server reads these environment variables (all optional):
 - The server keeps one Yjs document per room (saved to disk shortly after
   changes, and dropped from memory two minutes after the last person leaves),
   sends changes over a WebSocket, and keeps presence and chat on the
-  same socket. Join tickets are signed and expire after 12 hours; spectators
+  same socket. Join tickets are signed and expire after 12 hours; an editor whose
+  connection drops keeps their seat for two minutes (leaving on purpose frees
+  it at once); the server rewrites presence to the ticket's name; spectators
   can read but their edits are ignored.
 
 ## Check your own maps

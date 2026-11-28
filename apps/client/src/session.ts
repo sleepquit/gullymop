@@ -65,6 +65,8 @@ export interface ChatMessage {
 }
 
 const MESSAGE_CHAT = 2;
+/** Custom: "I am leaving on purpose" (the server then frees the seat at once). */
+const MESSAGE_LEAVE = 3;
 
 export type ConnectionState = "connecting" | "connected" | "disconnected";
 
@@ -223,6 +225,12 @@ export class Session {
   }
 
   leave(): void {
+    const ws = this.provider.ws;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, MESSAGE_LEAVE);
+      ws.send(encoding.toUint8Array(enc));
+    }
     this.provider.awareness.setLocalState(null);
     this.provider.destroy();
     this.undo.destroy();

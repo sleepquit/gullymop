@@ -91,6 +91,9 @@ export interface RoomStats {
   textureHashes: string[];
 }
 
+/** How long an editor's seat is kept after their connection drops. */
+export const SEAT_HOLD_MS = 2 * 60 * 1000;
+
 /** How long a room's document stays in memory after the last person leaves. */
 export const UNLOAD_AFTER_MS = 2 * 60 * 1000;
 
@@ -111,6 +114,8 @@ export interface ConnInfo {
   name: string;
   role: Role;
   awarenessIds: Set<number>;
+  /** Said goodbye before closing: no seat hold. */
+  leaving?: boolean;
 }
 
 export interface RoomSummary {
@@ -191,10 +196,22 @@ export class Room {
     this.emptySince = null;
   }
 
-  /** Distinct people currently holding an editor seat. */
-  editorIds(): Set<string> {
+  /** Editors who just lost their connection, and until when their seat waits for them. */
+  readonly heldSeats = new Map<string, number>();
+
+  /** Keeps a disconnected editor's seat for a while, so a reload or a network blip does not lose it. */
+  holdSeat(clientId: string, now = Date.now()): void {
+    this.heldSeats.set(clientId, now + SEAT_HOLD_MS);
+  }
+
+  /** Distinct people holding an editor seat: connected, or recently disconnected. */
+  editorIds(now = Date.now()): Set<string> {
     const ids = new Set<string>();
     for (const c of this.conns.values()) if (c.role === "editor") ids.add(c.clientId);
+    for (const [id, until] of this.heldSeats) {
+      if (until > now) ids.add(id);
+      else this.heldSeats.delete(id);
+    }
     return ids;
   }
 

@@ -263,6 +263,34 @@ describe("seats and spectators", () => {
     await waitFor(() => getProperty(toMapDoc(watcher.doc).entities[1]!, "angle") === "10");
   });
 
+  it("keeps a dropped editor's seat for two minutes", async () => {
+    const { room } = await createRoom({ maxEditors: 1 });
+    const a = await connected(room.id, { clientId: "client-keep-1" });
+    a.provider.destroy();
+    const live = server.manager.get(room.id)!;
+    await waitFor(() => live.conns.size === 0);
+    // Someone else arriving now watches; the seat is waiting for its owner.
+    const other = await connected(room.id, { clientId: "client-other-1" });
+    expect(other.role).toBe("spectator");
+    const back = await connected(room.id, { clientId: "client-keep-1" });
+    expect(back.role).toBe("editor");
+    // After the hold runs out the seat is free again.
+    back.provider.destroy();
+    await waitFor(() => [...live.conns.values()].every((c) => c.clientId !== "client-keep-1"));
+    expect(live.editorIds(Date.now() + 3 * 60_000).size).toBe(0);
+  });
+
+  it("frees the seat at once when the editor says goodbye", async () => {
+    const { room } = await createRoom({ maxEditors: 1 });
+    const a = await connected(room.id, { clientId: "client-bye-1" });
+    const ws = (a.provider as any).ws as WebSocket;
+    ws.send(new Uint8Array([3]));
+    a.provider.destroy();
+    const live = server.manager.get(room.id)!;
+    await waitFor(() => live.conns.size === 0);
+    expect(live.editorIds().size).toBe(0);
+  });
+
   it("lets the same person reconnect into their own seat", async () => {
     const { room } = await createRoom({ maxEditors: 1 });
     const first = await connected(room.id, { clientId: "same-person-1" });

@@ -15,6 +15,8 @@ const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
 /** Custom: chat. Client to server is a plain string; server to client is JSON. */
 const MESSAGE_CHAT = 2;
+/** Custom: the client is leaving on purpose (no seat hold). */
+const MESSAGE_LEAVE = 3;
 
 /** Documents whose listeners are set up (a room gets a new one each time it is loaded). */
 const wired = new WeakSet<Y.Doc>();
@@ -130,6 +132,7 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
   wireRoom(room);
   ws.binaryType = "arraybuffer";
   room.conns.set(ws, info);
+  room.heldSeats.delete(info.clientId);
   onActivity();
 
   // Heartbeat so dead connections free their seat.
@@ -175,6 +178,8 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
           broadcast(room, chatFrame({ t: "msg", message }));
           onActivity();
         }
+      } else if (type === MESSAGE_LEAVE) {
+        info.leaving = true;
       } else if (type === MESSAGE_AWARENESS) {
         const update = sanitizeAwareness(room, ws, info, decoding.readVarUint8Array(decoder));
         if (update) awarenessProtocol.applyAwarenessUpdate(room.awareness, update, ws);
@@ -187,6 +192,7 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
   ws.on("close", () => {
     clearInterval(ping);
     room.conns.delete(ws);
+    if (info.role === "editor" && !info.leaving && ![...room.conns.values()].some((c) => c.clientId === info.clientId)) room.holdSeat(info.clientId);
     // A deleted room has already dropped its document; do not load it again.
     if (room.loaded) awarenessProtocol.removeAwarenessStates(room.awareness, [...info.awarenessIds], null);
     onActivity();
