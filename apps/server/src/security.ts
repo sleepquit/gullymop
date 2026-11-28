@@ -78,3 +78,33 @@ export class RateLimiter {
     for (const [k, v] of this.hits) if (v.reset <= now) this.hits.delete(k);
   }
 }
+
+export interface AdminToken {
+  kind: "admin";
+  username: string;
+  exp: number;
+}
+
+// A separate key from join tickets, so one kind of token can never pass for the other.
+const adminKey = (secret: string): string => `${secret}:admin-session`;
+
+export function signAdminToken(token: AdminToken, secret: string): string {
+  const body = b64(JSON.stringify(token));
+  const sig = createHmac("sha256", adminKey(secret)).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+export function verifyAdminToken(raw: string, secret: string, now = Date.now()): AdminToken | null {
+  const [body, sig] = raw.split(".");
+  if (!body || !sig) return null;
+  const expected = createHmac("sha256", adminKey(secret)).update(body).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const t = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as AdminToken;
+    return t.kind === "admin" && typeof t.username === "string" && typeof t.exp === "number" && t.exp >= now ? t : null;
+  } catch {
+    return null;
+  }
+}

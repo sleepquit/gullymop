@@ -31,7 +31,7 @@ import {
   type MapDoc,
   type Vec3,
 } from "@gullymop/mapcore";
-import { ApiError, createRoom, getServerConfig, listRooms, type CheckpointSummary, type RoomSummary } from "./api";
+import { ApiError, adminMe, adminPin, createRoom, getRoom, getServerConfig, listRooms, type CheckpointSummary, type RoomSummary } from "./api";
 import { createDemoMap } from "./demo";
 import {
   emptySelection,
@@ -83,6 +83,7 @@ let runToken = 0;
 let session: Session | undefined;
 let selection: Selection = emptySelection();
 let idleDays = 7;
+let isAdmin = false;
 let rebuildQueued = false;
 let rebuilding = false;
 let firstRoomBuild = true;
@@ -607,8 +608,11 @@ function renderRoomStatus(): void {
     session.state === "connected" ? (session.ready ? "connected" : "loading…") : session.state === "connecting" ? "connecting…" : "offline — reconnecting";
   $("room-title").textContent = `${session.room.name}  ·  ${session.role === "editor" ? "editing" : "spectating"}`;
   $("room-status").textContent = state;
-  $("expiry-note").textContent =
-    `Rooms are temporary and expire after ${idleDays} days without activity. Download the .map often and take your latest version when you leave.`;
+  $("expiry-note").textContent = session.room.pinned
+    ? "This room is persisted and will not expire. You can still download the .map any time."
+    : `Rooms are temporary and expire after ${idleDays} days without activity. Download the .map often and take your latest version when you leave.`;
+  $("persist-row").classList.toggle("hidden", !isAdmin);
+  $<HTMLInputElement>("persist").checked = session.room.pinned;
   for (const id of ["add-box", "undo", "redo", "delete-sel"]) {
     ($(id) as HTMLButtonElement).disabled = !canEdit();
   }
@@ -689,7 +693,7 @@ function roomRow(room: RoomSummary): HTMLLIElement {
   const full = room.editors >= room.maxEditors;
   const item = li(
     "clickable",
-    span("name", `${room.hasPassword ? "🔒 " : ""}${room.name}`),
+    span("name", `${room.pinned ? "📌 " : ""}${room.hasPassword ? "🔒 " : ""}${room.name}`),
     span("sub", `${room.editors}/${room.maxEditors}${room.spectators ? ` +${room.spectators}` : ""}${full ? " full" : ""}`),
   );
   item.dataset["room"] = room.id;
@@ -700,6 +704,29 @@ function roomRow(room: RoomSummary): HTMLLIElement {
   });
   return item;
 }
+
+async function refreshRoomInfo(): Promise<void> {
+  if (!session) return;
+  try {
+    session.room = (await getRoom(session.roomId)).room;
+    renderRoomStatus();
+  } catch {
+    /* the room may have just been deleted */
+  }
+}
+setInterval(() => void refreshRoomInfo(), 30_000);
+
+$("persist").addEventListener("change", async (e) => {
+  if (!session) return;
+  const box = e.target as HTMLInputElement;
+  try {
+    session.room = (await adminPin(session.roomId, box.checked)).room;
+  } catch (err) {
+    notify("error", err instanceof ApiError ? err.message : errorText(err));
+  }
+  renderRoomStatus();
+  void refreshRoomList();
+});
 
 $("rooms-refresh").addEventListener("click", () => void refreshRoomList());
 $("room-create").addEventListener("click", async () => {
@@ -713,6 +740,7 @@ $("room-create").addEventListener("click", async () => {
       name: $<HTMLInputElement>("room-name").value.trim() || `${displayName()}'s room`,
       ...(password ? { password } : {}),
       ...(Number.isFinite(max) && max > 0 ? { maxEditors: max } : {}),
+      ...(!$<HTMLInputElement>("room-listed").checked && !$("listed-row").classList.contains("hidden") ? { listed: false } : {}),
       ...(mapText ? { mapText } : {}),
     });
     try {
@@ -1405,14 +1433,29 @@ function renderInspector(): void {
 
 void (async () => {
   try {
-    idleDays = (await getServerConfig()).idleDays;
+    const cfg = await getServerConfig();
+    idleDays = cfg.idleDays;
+    $("listed-row").classList.toggle("hidden", !cfg.allowUnlisted);
   } catch {
     /* no server: viewer-only mode */
   }
+  adminMe().then(
+    () => {
+      isAdmin = true;
+      renderRoomStatus();
+    },
+    () => undefined,
+  );
   void refreshRoomList();
   const m = /#room=([A-Za-z0-9]+)/.exec(location.hash);
   if (m) await joinRoomById(m[1]!, undefined);
 })();
+
+// Pasting a room link into a tab that is already open joins that room.
+window.addEventListener("hashchange", () => {
+  const id = /#room=([A-Za-z0-9]+)/.exec(location.hash)?.[1];
+  if (id && id !== session?.roomId) void joinRoomById(id, undefined);
+});
 
 // Hooks for automated checks and the browser console.
 Object.assign(window, {

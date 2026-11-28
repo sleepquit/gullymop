@@ -646,3 +646,147 @@ describe("checkpoints", () => {
     expect((await api("GET", `/api/rooms/${room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(tk2))).status).toBe(200);
   });
 });
+
+describe("admins", () => {
+  const H = { "X-Gullymop": "1" };
+
+  async function adminApi(method: string, path: string, body?: unknown, cookie?: string, headers: Record<string, string> = H) {
+    const res = await fetch(url(path), {
+      method,
+      headers: { "Content-Type": "application/json", ...headers, ...(cookie ? { Cookie: cookie } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: res.status, body: (await res.json()) as any, setCookie: res.headers.get("set-cookie") };
+  }
+
+  async function signIn(username = "Alice", password = "correct horse battery") {
+    const { AdminStore } = await import("../src/admins");
+    new AdminStore(dir).set("alice", "correct horse battery");
+    const res = await adminApi("POST", "/api/admin/login", { username, password });
+    return { res, cookie: res.setCookie?.split(";")[0] ?? "" };
+  }
+
+  it("stores salted hashes only, validates names and passwords, and ignores case in names", async () => {
+    const { AdminStore } = await import("../src/admins");
+    const { readFileSync } = await import("node:fs");
+    const store = new AdminStore(dir);
+    expect(store.set("Alice", "correct horse battery")).toBe("added");
+    expect(store.set("alice", "another long password")).toBe("updated");
+    expect(store.list()).toHaveLength(1);
+    expect(readFileSync(join(dir, "admins.json"), "utf8")).not.toMatch(/horse|another long/);
+    expect(store.verify("ALICE", "another long password")).toBe("alice");
+    expect(store.verify("alice", "correct horse battery")).toBeNull();
+    expect(store.verify("nobody", "whatever whatever")).toBeNull();
+    expect(() => store.set("al", "correct horse battery")).toThrow(/Usernames/);
+    expect(() => store.set("bob", "short")).toThrow(/at least/);
+    expect(store.remove("alice")).toBe(true);
+    expect(store.list()).toEqual([]);
+  });
+
+  it("signs in with a strict, HttpOnly cookie, and rejects bad logins", async () => {
+    const { res, cookie } = await signIn();
+    expect(res.status).toBe(200);
+    expect(res.body.username).toBe("alice");
+    expect(res.setCookie).toMatch(/HttpOnly/);
+    expect(res.setCookie).toMatch(/SameSite=Strict/);
+    expect((await adminApi("GET", "/api/admin/me", undefined, cookie)).body.username).toBe("alice");
+    expect((await adminApi("POST", "/api/admin/login", { username: "alice", password: "wrong wrong wrong" })).status).toBe(401);
+    expect((await adminApi("POST", "/api/admin/login", { username: "ghost", password: "correct horse battery" })).status).toBe(401);
+    expect((await adminApi("GET", "/api/admin/me")).status).toBe(401);
+  });
+
+  it("requires the custom header on every admin request", async () => {
+    const { cookie } = await signIn();
+    expect((await adminApi("GET", "/api/admin/me", undefined, cookie, {})).status).toBe(403);
+    expect((await adminApi("POST", "/api/admin/login", { username: "alice", password: "correct horse battery" }, undefined, {})).status).toBe(403);
+  });
+
+  it("rate limits login attempts", async () => {
+    const { AdminStore } = await import("../src/admins");
+    new AdminStore(dir).set("alice", "correct horse battery");
+    const statuses: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      statuses.push((await adminApi("POST", "/api/admin/login", { username: "alice", password: "nope nope nope" })).status);
+    }
+    expect(statuses.slice(0, 8).every((s) => s === 401)).toBe(true);
+    expect(statuses[9]).toBe(429);
+    // even the right password is refused while limited
+    expect((await adminApi("POST", "/api/admin/login", { username: "alice", password: "correct horse battery" })).status).toBe(429);
+  });
+
+  it("rejects forged, wrong-kind and expired cookies, and ends the session when the admin is removed", async () => {
+    const { cookie } = await signIn();
+    expect((await adminApi("GET", "/api/admin/me", undefined, "gm_admin=garbage.garbage")).status).toBe(401);
+    // a join ticket must not work as an admin cookie
+    const { room } = await createRoom();
+    const joined = await api("POST", `/api/rooms/${room.id}/join`, { name: "x", clientId: "abcdefgh1234" });
+    expect((await adminApi("GET", "/api/admin/me", undefined, `gm_admin=${joined.body.ticket}`)).status).toBe(401);
+    // expired
+    const { signAdminToken } = await import("../src/security");
+    const expired = signAdminToken({ kind: "admin", username: "alice", exp: Date.now() - 1000 }, server.config.secret);
+    expect((await adminApi("GET", "/api/admin/me", undefined, `gm_admin=${expired}`)).status).toBe(401);
+
+    const { AdminStore } = await import("../src/admins");
+    new AdminStore(dir).remove("alice");
+    expect((await adminApi("GET", "/api/admin/me", undefined, cookie)).status).toBe(401);
+  });
+
+  it("logs out by clearing the cookie", async () => {
+    const { cookie } = await signIn();
+    const out = await adminApi("POST", "/api/admin/logout", undefined, cookie);
+    expect(out.setCookie).toMatch(/Max-Age=0/);
+  });
+
+  it("lists every room including unlisted ones, which the public list hides", async () => {
+    const { cookie } = await signIn();
+    await createRoom({ name: "open" });
+    await createRoom({ name: "secret", listed: false });
+    expect((await api("GET", "/api/rooms")).body.rooms.map((r: any) => r.name)).toEqual(["open"]);
+    const all = await adminApi("GET", "/api/admin/rooms", undefined, cookie);
+    expect(all.body.rooms.map((r: any) => r.name).sort()).toEqual(["open", "secret"]);
+    expect((await adminApi("GET", "/api/admin/rooms")).status).toBe(401);
+  });
+
+  it("persists (pins) a room so it never expires, and the pin survives a restart", async () => {
+    const { cookie } = await signIn();
+    const { room } = await createRoom({ name: "goofing around" });
+    expect((await adminApi("POST", `/api/admin/rooms/${room.id}/pin`, { pinned: true })).status).toBe(401);
+    const pinned = await adminApi("POST", `/api/admin/rooms/${room.id}/pin`, { pinned: true }, cookie);
+    expect(pinned.body.room).toMatchObject({ pinned: true, expiresAt: null });
+    expect((await api("GET", "/api/rooms")).body.rooms[0].pinned).toBe(true);
+    expect(server.manager.sweepExpired(Date.now() + 30 * 86_400_000)).toEqual([]);
+
+    await server.close();
+    server = await startIn(dir);
+    expect((await api("GET", `/api/rooms/${room.id}`)).body.room.pinned).toBe(true);
+    const { cookie: cookie2 } = await signIn();
+    await adminApi("POST", `/api/admin/rooms/${room.id}/pin`, { pinned: false }, cookie2);
+    expect(server.manager.sweepExpired(Date.now() + 30 * 86_400_000)).toEqual([room.id]);
+  });
+
+  it("lets an admin delete any room", async () => {
+    const { cookie } = await signIn();
+    const { room } = await createRoom();
+    expect((await adminApi("DELETE", `/api/admin/rooms/${room.id}`, undefined, cookie)).status).toBe(200);
+    expect((await api("GET", `/api/rooms/${room.id}`)).status).toBe(404);
+  });
+
+  it("the command line tool adds, lists and removes admins", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const cwd = join(__dirname, "..");
+    const run = (args: string[], input = "") =>
+      execFileSync("pnpm", ["exec", "tsx", "src/cli.ts", ...args], {
+        cwd,
+        input,
+        env: { ...process.env, GULLYMOP_DATA_DIR: dir },
+        encoding: "utf8",
+      });
+    expect(run(["add", "Sleepy"], "a long enough password\n")).toMatch(/sleepy added/);
+    expect(run(["list"])).toMatch(/sleepy/);
+    const res = await adminApi("POST", "/api/admin/login", { username: "sleepy", password: "a long enough password" });
+    expect(res.status).toBe(200);
+    expect(() => run(["add", "bob"], "short\n")).toThrow();
+    expect(run(["remove", "sleepy"])).toMatch(/Removed sleepy/);
+    expect(run(["list"])).toMatch(/No admins/);
+  }, 60_000);
+});

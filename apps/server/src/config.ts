@@ -21,6 +21,8 @@ export interface ServerConfig {
   trustProxy: boolean;
   /** Rooms created per IP per hour. */
   createsPerHour: number;
+  /** Show the "listed" choice when creating a room (off in production: all rooms are listed). */
+  allowUnlisted: boolean;
   /** Largest single texture upload. */
   maxTextureBytes: number;
   /** Most textures one room may hold. */
@@ -59,6 +61,7 @@ export function loadConfig(
     clientDist: env["GULLYMOP_CLIENT_DIST"] ?? (existsSync(defaultDist) ? defaultDist : undefined),
     trustProxy: env["GULLYMOP_TRUST_PROXY"] === "1",
     createsPerHour: Number(env["GULLYMOP_CREATES_PER_HOUR"] ?? 20),
+    allowUnlisted: env["GULLYMOP_ALLOW_UNLISTED"] === "1",
     maxTextureBytes: Number(env["GULLYMOP_MAX_TEXTURE_BYTES"] ?? 4 * 1024 * 1024),
     maxRoomTextures: Number(env["GULLYMOP_MAX_ROOM_TEXTURES"] ?? 500),
     maxRoomTextureBytes: Number(env["GULLYMOP_MAX_ROOM_TEXTURE_BYTES"] ?? 64 * 1024 * 1024),

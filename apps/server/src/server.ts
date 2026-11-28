@@ -8,7 +8,8 @@ import { setTextureEntry, textureManifest } from "@gullymop/doc";
 import { CONTENT_TYPES, sniffImage, validTextureName, type ImageExt } from "./blobs";
 import type { ServerConfig } from "./config";
 import { RoomError, RoomManager, cleanName, type CheckpointInfo } from "./rooms";
-import { RateLimiter, signTicket, verifyTicket, type Role } from "./security";
+import { AdminStore } from "./admins";
+import { RateLimiter, signAdminToken, signTicket, verifyAdminToken, verifyTicket, type Role } from "./security";
 import { attachConnection } from "./sync";
 
 export interface RunningServer {
@@ -103,6 +104,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   const joinLimiter = new RateLimiter(30, 60_000);
   const uploadLimiter = new RateLimiter(40, 60_000);
   const checkpointLimiter = new RateLimiter(20, 60_000);
+  const loginLimiter = new RateLimiter(8, 10 * 60_000);
+  const admins = new AdminStore(config.dataDir);
 
   const clientIp = (req: IncomingMessage): string => {
     if (config.trustProxy) {
@@ -220,6 +223,76 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     throw new RoomError(404, "Not found.");
   }
 
+  const ADMIN_COOKIE = "gm_admin";
+  const ADMIN_TTL_MS = 12 * 60 * 60 * 1000;
+
+  function cookieOf(req: IncomingMessage, name: string): string {
+    for (const part of (req.headers["cookie"] ?? "").split(";")) {
+      const [k, ...rest] = part.trim().split("=");
+      if (k === name) return rest.join("=");
+    }
+    return "";
+  }
+
+  function isHttps(req: IncomingMessage): boolean {
+    if ((req.socket as { encrypted?: boolean }).encrypted) return true;
+    return config.trustProxy && req.headers["x-forwarded-proto"] === "https";
+  }
+
+  /** The signed-in admin's name, or throws 401. A removed admin loses access at once. */
+  function requireAdmin(req: IncomingMessage): string {
+    const token = verifyAdminToken(cookieOf(req, ADMIN_COOKIE), config.secret);
+    if (!token || !admins.has(token.username)) throw new RoomError(401, "Not signed in as an admin.");
+    return token.username;
+  }
+
+  async function handleAdmin(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    const method = req.method ?? "GET";
+    // A custom header cannot be sent by another site without our permission (defence in depth with SameSite).
+    if (req.headers["x-gullymop"] !== "1") throw new RoomError(403, "Forbidden.");
+
+    if (method === "POST" && path === "/api/admin/login") {
+      if (!loginLimiter.take(clientIp(req))) throw new RoomError(429, "Too many sign-in attempts. Try again in a few minutes.");
+      const body = await readJson(req, 4096);
+      const username = typeof body["username"] === "string" ? body["username"] : "";
+      const password = typeof body["password"] === "string" ? body["password"] : "";
+      const who = admins.verify(username, password);
+      if (!who) throw new RoomError(401, "Wrong username or password.");
+      const token = signAdminToken({ kind: "admin", username: who, exp: Date.now() + ADMIN_TTL_MS }, config.secret);
+      res.setHeader(
+        "Set-Cookie",
+        `${ADMIN_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${ADMIN_TTL_MS / 1000}${isHttps(req) ? "; Secure" : ""}`,
+      );
+      return sendJson(res, 200, { username: who });
+    }
+    if (method === "POST" && path === "/api/admin/logout") {
+      res.setHeader("Set-Cookie", `${ADMIN_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    const username = requireAdmin(req);
+    if (method === "GET" && path === "/api/admin/me") return sendJson(res, 200, { username });
+    if (method === "GET" && path === "/api/admin/rooms") {
+      return sendJson(res, 200, { rooms: manager.list({ includeUnlisted: true }) });
+    }
+    const m = /^\/api\/admin\/rooms\/([A-Za-z0-9]+)(?:\/(pin))?$/.exec(path);
+    if (m) {
+      const room = manager.get(m[1]!);
+      if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
+      if (method === "POST" && m[2] === "pin") {
+        const body = await readJson(req, 1024);
+        if (typeof body["pinned"] !== "boolean") throw new RoomError(400, "Say whether to pin the room.");
+        manager.setPinned(room, body["pinned"]);
+        return sendJson(res, 200, { room: manager.summary(room) });
+      }
+      if (method === "DELETE" && !m[2]) {
+        manager.delete(room.meta.id);
+        return sendJson(res, 200, { deleted: true });
+      }
+    }
+    throw new RoomError(404, "Not found.");
+  }
+
   async function handleApi(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const method = req.method ?? "GET";
 
@@ -227,7 +300,11 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       return sendJson(res, 200, { ok: true, rooms: manager.count });
     }
     if (method === "GET" && path === "/api/config") {
-      return sendJson(res, 200, { idleDays: config.idleDays, maxEditorsLimit: config.maxEditorsLimit });
+      return sendJson(res, 200, {
+        idleDays: config.idleDays,
+        maxEditorsLimit: config.maxEditorsLimit,
+        allowUnlisted: config.allowUnlisted,
+      });
     }
     if (method === "GET" && path === "/api/rooms") {
       return sendJson(res, 200, { rooms: manager.list() });
@@ -245,6 +322,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       });
       return sendJson(res, 201, { room: manager.summary(room), ownerKey });
     }
+
+    if (path.startsWith("/api/admin/")) return handleAdmin(req, res, path);
 
     const cps = /^\/api\/rooms\/([A-Za-z0-9]+)\/checkpoints(?:\/([0-9a-f]{12}))?$/.exec(path);
     if (cps) return handleCheckpoints(req, res, cps[1]!, cps[2]);

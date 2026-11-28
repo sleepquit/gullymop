@@ -92,6 +92,8 @@ export interface RoomSummary {
   lastActivity: number;
   /** When the room will be deleted if nobody comes back. */
   expiresAt: number | null;
+  /** Persisted by an admin: never expires. */
+  pinned: boolean;
 }
 
 export class RoomError extends Error {
@@ -303,13 +305,14 @@ export class RoomManager {
       format: toMapDoc(room.doc).format,
       createdAt: meta.createdAt,
       lastActivity: meta.lastActivity,
+      pinned: meta.pinned,
       expiresAt: meta.pinned ? null : meta.lastActivity + this.config.idleDays * 86_400_000,
     };
   }
 
-  list(): RoomSummary[] {
+  list(options: { includeUnlisted?: boolean } = {}): RoomSummary[] {
     return [...this.rooms.values()]
-      .filter((r) => r.meta.listed)
+      .filter((r) => r.meta.listed || options.includeUnlisted)
       .map((r) => this.summary(r))
       .sort((a, b) => b.lastActivity - a.lastActivity);
   }
@@ -439,6 +442,12 @@ export class RoomManager {
   /** Deletes uploaded files no room uses any more (and that are at least an hour old). */
   collectBlobs(now = Date.now(), minAgeMs = 3_600_000): number {
     return this.blobs.collect(this.referencedHashes(), minAgeMs, now);
+  }
+
+  /** Admin: keep a room forever (or let it expire again). */
+  setPinned(room: Room, pinned: boolean): void {
+    room.meta.pinned = pinned;
+    this.saveNow(room);
   }
 
   touch(room: Room): void {

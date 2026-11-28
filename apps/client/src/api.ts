@@ -12,6 +12,7 @@ export interface RoomSummary {
   createdAt: number;
   lastActivity: number;
   expiresAt: number | null;
+  pinned: boolean;
 }
 
 export interface JoinResult {
@@ -42,12 +43,16 @@ async function call<T>(method: string, path: string, body?: unknown, headers: Re
 
 export const listRooms = (): Promise<{ rooms: RoomSummary[] }> => call("GET", "/api/rooms");
 
-export const getServerConfig = (): Promise<{ idleDays: number; maxEditorsLimit: number }> => call("GET", "/api/config");
+export const getRoom = (roomId: string): Promise<{ room: RoomSummary }> => call("GET", `/api/rooms/${roomId}`);
+
+export const getServerConfig = (): Promise<{ idleDays: number; maxEditorsLimit: number; allowUnlisted: boolean }> =>
+  call("GET", "/api/config");
 
 export const createRoom = (input: {
   name: string;
   password?: string;
   maxEditors?: number;
+  listed?: boolean;
   mapText?: string;
 }): Promise<{ room: RoomSummary; ownerKey: string }> => call("POST", "/api/rooms", input);
 
@@ -101,3 +106,17 @@ export interface CheckpointSummary {
 export async function authed<T>(method: string, path: string, ticket: string, body?: unknown): Promise<T> {
   return call<T>(method, path, body, { Authorization: `Bearer ${ticket}` });
 }
+
+// ---- admin (cookie based; the browser sends the cookie itself) ----------------
+
+const ADMIN = { "X-Gullymop": "1" };
+
+export const adminMe = (): Promise<{ username: string }> => call("GET", "/api/admin/me", undefined, ADMIN);
+export const adminLogin = (username: string, password: string): Promise<{ username: string }> =>
+  call("POST", "/api/admin/login", { username, password }, ADMIN);
+export const adminLogout = (): Promise<{ ok: boolean }> => call("POST", "/api/admin/logout", {}, ADMIN);
+export const adminRooms = (): Promise<{ rooms: RoomSummary[] }> => call("GET", "/api/admin/rooms", undefined, ADMIN);
+export const adminPin = (roomId: string, pinned: boolean): Promise<{ room: RoomSummary }> =>
+  call("POST", `/api/admin/rooms/${roomId}/pin`, { pinned }, ADMIN);
+export const adminDeleteRoom = (roomId: string): Promise<{ deleted: boolean }> =>
+  call("DELETE", `/api/admin/rooms/${roomId}`, undefined, ADMIN);

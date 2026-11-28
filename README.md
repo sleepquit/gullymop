@@ -81,6 +81,20 @@ are outlined in their color. **Download .map** exports the current map.
 **Room textures:** *Upload…* adds PNG, JPEG, WebP or TGA images to the room (up to 4 MB each, 500 per room, 64 MB total; the file name becomes the texture name). *Apply* puts one on the selected brushes. Uploading under an existing name, or *Replace*, swaps it for everyone at once. *Share mine* uploads the textures your map uses from your own folder. Uploads are stored once per unique file and deleted when no room uses them. **History:** *Save* stores a named checkpoint (up to 30 per room); the server also saves one automatically every 10 minutes while the map is changing, and after everyone leaves (the newest 20 are kept). Click a checkpoint to see what was deleted, changed or added since. Each item can be shown (outlined in amber at its old position) and restored or reverted on its own. *Restore all* makes the map match the checkpoint, saving a checkpoint of the current state first. Restores are normal edits, so Ctrl+Z undoes them. Checkpoints keep the texture files they need. The room panel has a chat (last 200 messages are kept with the room). Rooms expire after 7 idle days (`GULLYMOP_IDLE_DAYS`); server data lives in
 `data/` (`GULLYMOP_DATA_DIR`).
 
+### Admin
+
+Admins can persist rooms (so they never expire) and delete any room. Accounts are created on the server, not through the website:
+
+```sh
+pnpm --filter @gullymop/server admin add <username>     # asks for a password (10+ characters); also resets one
+pnpm --filter @gullymop/server admin list
+pnpm --filter @gullymop/server admin remove <username>
+```
+
+Then open `/admin` on your server (nothing links to it) and sign in. While signed in, the normal room view shows a **Persist this room** checkbox, and persisted rooms are marked with a pin in the room list. Sessions last 12 hours and use an HttpOnly, SameSite=Strict cookie; behind HTTPS the cookie is also marked Secure (set `GULLYMOP_TRUST_PROXY=1` when your reverse proxy terminates TLS). Removing an admin ends their session immediately. Sign-in attempts are rate limited.
+
+Setting `GULLYMOP_ALLOW_UNLISTED=1` shows a "Listed in the room list" choice when creating a room; by default every room is listed.
+
 ### Check your own maps
 
 Point the round-trip tool at maps saved by TrenchBroom. Files should come back

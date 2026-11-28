@@ -414,3 +414,56 @@ button.danger {
   border-color: var(--error);
   color: var(--error);
 }
+
+#app.admin {
+  display: block;
+  overflow: auto;
+}
+.login {
+  max-width: 320px;
+  margin: 12vh auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.login input {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 8px;
+}
+.dashboard {
+  max-width: 980px;
+  margin: 24px auto;
+  padding: 0 16px;
+}
+.dashboard header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.dashboard header button {
+  margin-left: auto;
+}
+.dashboard table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.dashboard th,
+.dashboard td {
+  text-align: left;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.dashboard th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.dashboard a {
+  color: var(--accent);
+}
+.dashboard .sub {
+  color: var(--muted);
+}
