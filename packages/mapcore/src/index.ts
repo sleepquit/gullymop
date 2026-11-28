@@ -93,5 +93,5 @@ export {
   withAttributes,
   type FaceAttributes,
 } from "./uv";
-export { entityAngles, modelAttribute, parseMd2, parseMd3, parseMdl, resolveModel, type AliasModel, type ModelPart, type ModelRef, type MultiModel } from "./models";
+export { entityAngles, modelAttribute, parseBsp, parseMd2, parseMd3, parseMdl, type BspModel, resolveModel, type AliasModel, type ModelPart, type ModelRef, type MultiModel } from "./models";
 export { brushDefAsBrush, brushDefTexCoords, parseBrushDef, parsePatch, tessellatePatch, transformOpaque, translateOpaque, type BrushDefFace, type PatchDef, type PatchMesh } from "./q3";

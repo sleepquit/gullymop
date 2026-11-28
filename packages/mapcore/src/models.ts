@@ -349,3 +349,113 @@ export function parseMd3(buf: ArrayBuffer, frameIndex = 0): MultiModel | null {
   }
   return { parts, bounds: boundsOfParts(parts) };
 }
+
+// ---- Quake and Half-Life BSP models (item boxes and the like) ---------------------------------------
+
+export interface BspModel extends MultiModel {
+  /** 29 (Quake) or 30 (Half-Life). */
+  version: 29 | 30;
+  /** Textures stored in the file: name, and where each mip texture starts and how long it is. */
+  textures: Array<{ name: string; offset: number; size: number }>;
+}
+
+/**
+ * Reads the world model (model 0) of a Quake (BSP29) or Half-Life (BSP30)
+ * map file, as used for some point entity models (Quake's ammo boxes, say).
+ * Texture coordinates are in 0..1 of each texture, v going down.
+ */
+export function parseBsp(buf: ArrayBuffer): BspModel | null {
+  if (buf.byteLength < 4 + 15 * 8) return null;
+  const v = new DataView(buf);
+  const version = v.getInt32(0, true);
+  if (version !== 29 && version !== 30) return null;
+  const lump = (i: number): { ofs: number; len: number } | null => {
+    const ofs = v.getInt32(4 + i * 8, true);
+    const len = v.getInt32(8 + i * 8, true);
+    return ofs >= 0 && len >= 0 && ofs + len <= buf.byteLength ? { ofs, len } : null;
+  };
+  const [texL, vertL, texinfoL, faceL, edgeL, surfL, modelL] = [2, 3, 6, 7, 12, 13, 14].map(lump);
+  if (!texL || !vertL || !texinfoL || !faceL || !edgeL || !surfL || !modelL || modelL.len < 64) return null;
+
+  // Textures: names and sizes.
+  const textures: BspModel["textures"] = [];
+  const sizes: Array<{ w: number; h: number } | null> = [];
+  if (texL.len >= 4) {
+    const n = v.getInt32(texL.ofs, true);
+    for (let i = 0; i < n && 4 + i * 4 + 4 <= texL.len; i++) {
+      const rel = v.getInt32(texL.ofs + 4 + i * 4, true);
+      const at = texL.ofs + rel;
+      if (rel < 0 || at + 40 > texL.ofs + texL.len) {
+        sizes.push(null);
+        continue;
+      }
+      const name = cstr(v, at, 16);
+      const w = v.getUint32(at + 16, true);
+      const h = v.getUint32(at + 20, true);
+      // The texture runs to the next one (or the end of the lump).
+      let next = texL.ofs + texL.len;
+      for (let k = i + 1; k < n; k++) {
+        const r = v.getInt32(texL.ofs + 4 + k * 4, true);
+        if (r >= 0) {
+          next = texL.ofs + r;
+          break;
+        }
+      }
+      textures.push({ name, offset: at, size: Math.max(0, next - at) });
+      sizes.push(w > 0 && h > 0 ? { w, h } : null);
+    }
+  }
+  const texName = (i: number): string => (i >= 0 && i < textures.length ? textures[i]!.name : "");
+
+  const vertex = (i: number): Vec3 => [v.getFloat32(vertL.ofs + i * 12, true), v.getFloat32(vertL.ofs + i * 12 + 4, true), v.getFloat32(vertL.ofs + i * 12 + 8, true)];
+  const numVerts = Math.floor(vertL.len / 12);
+  const numEdges = Math.floor(edgeL.len / 4);
+  const numSurf = Math.floor(surfL.len / 4);
+  const numTexinfo = Math.floor(texinfoL.len / 40);
+  const numFaces = Math.floor(faceL.len / 20);
+  const firstFace = v.getInt32(modelL.ofs + 56, true);
+  const faceCount = v.getInt32(modelL.ofs + 60, true);
+  if (firstFace < 0 || faceCount < 0 || firstFace + faceCount > numFaces) return null;
+
+  const byTexture = new Map<string, { positions: number[]; uvs: number[] }>();
+  for (let f = firstFace; f < firstFace + faceCount; f++) {
+    const fo = faceL.ofs + f * 20;
+    const firstEdge = v.getInt32(fo + 4, true);
+    const numEdgesF = v.getInt16(fo + 8, true);
+    const ti = v.getInt16(fo + 10, true);
+    if (numEdgesF < 3 || firstEdge < 0 || firstEdge + numEdgesF > numSurf || ti < 0 || ti >= numTexinfo) continue;
+    const to = texinfoL.ofs + ti * 40;
+    const sv = [0, 1, 2, 3].map((k) => v.getFloat32(to + k * 4, true));
+    const tv = [0, 1, 2, 3].map((k) => v.getFloat32(to + 16 + k * 4, true));
+    const mi = v.getInt32(to + 32, true);
+    const name = texName(mi);
+    // Skip tool textures that are not drawn in game (clip, trigger, sky is kept).
+    if (/^(clip|trigger)$/i.test(name)) continue;
+    const size = sizes[mi] ?? { w: 64, h: 64 };
+    const poly: Vec3[] = [];
+    for (let k = 0; k < numEdgesF; k++) {
+      const se = v.getInt32(surfL.ofs + (firstEdge + k) * 4, true);
+      const e = Math.abs(se);
+      if (e >= numEdges) break;
+      const vi = v.getUint16(edgeL.ofs + e * 4 + (se < 0 ? 2 : 0), true);
+      if (vi >= numVerts) break;
+      poly.push(vertex(vi));
+    }
+    if (poly.length < 3) continue;
+    let part = byTexture.get(name);
+    if (!part) byTexture.set(name, (part = { positions: [], uvs: [] }));
+    const put = (p: Vec3): void => {
+      part!.positions.push(p[0], p[1], p[2]);
+      part!.uvs.push((p[0] * sv[0]! + p[1] * sv[1]! + p[2] * sv[2]! + sv[3]!) / size.w, (p[0] * tv[0]! + p[1] * tv[1]! + p[2] * tv[2]! + tv[3]!) / size.h);
+    };
+    // Faces wind clockwise; fan them counter-clockwise.
+    for (let k = 1; k < poly.length - 1; k++) {
+      put(poly[0]!);
+      put(poly[k + 1]!);
+      put(poly[k]!);
+    }
+  }
+  const parts: ModelPart[] = [...byTexture].map(([skin, p]) => ({ skin, positions: new Float32Array(p.positions), uvs: new Float32Array(p.uvs) }));
+  if (parts.length === 0) return null;
+  return { parts, bounds: boundsOfParts(parts), version: version as 29 | 30, textures };
+}

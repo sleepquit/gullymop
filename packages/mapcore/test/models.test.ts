@@ -126,3 +126,50 @@ describe("Quake 2 and 3 models", () => {
     expect(parseMd3(tinyMd2())).toBeNull();
   });
 });
+
+import { parseBsp } from "../src";
+
+/** A one-face BSP29: a 32×32 quad at z = 0 with a 16×16 texture "box". */
+function tinyBsp(): ArrayBuffer {
+  const parts: Record<number, Uint8Array> = {};
+  const mk = (n: number, f: (v: DataView) => void): Uint8Array => { const b = new Uint8Array(n); f(new DataView(b.buffer)); return b; };
+  parts[2] = mk(4 + 4 + 40 + 16 * 16 + 64 + 16 + 4, (v) => {
+    v.setInt32(0, 1, true); v.setInt32(4, 8, true);
+    "box".split("").forEach((c, i) => v.setUint8(8 + i, c.charCodeAt(0)));
+    v.setUint32(8 + 16, 16, true); v.setUint32(8 + 20, 16, true); v.setUint32(8 + 24, 40, true);
+  });
+  parts[3] = mk(4 * 12, (v) => [[0, 0, 0], [32, 0, 0], [32, 32, 0], [0, 32, 0]].forEach((p, i) => p.forEach((x, a) => v.setFloat32(i * 12 + a * 4, x, true))));
+  parts[6] = mk(40, (v) => { v.setFloat32(0, 1, true); v.setFloat32(16 + 4, 1, true); v.setInt32(32, 0, true); });
+  parts[7] = mk(20, (v) => { v.setInt32(4, 0, true); v.setInt16(8, 4, true); v.setInt16(10, 0, true); });
+  parts[12] = mk(5 * 4, (v) => [[0, 0], [0, 1], [1, 2], [2, 3], [3, 0]].forEach(([a, b], i) => { v.setUint16(i * 4, a!, true); v.setUint16(i * 4 + 2, b!, true); }));
+  parts[13] = mk(16, (v) => [1, 2, 3, 4].forEach((x, i) => v.setInt32(i * 4, x, true)));
+  parts[14] = mk(64, (v) => { v.setInt32(56, 0, true); v.setInt32(60, 1, true); });
+  let ofs = 4 + 15 * 8;
+  const head = new DataView(new ArrayBuffer(ofs));
+  head.setInt32(0, 29, true);
+  const body: Uint8Array[] = [];
+  for (let i = 0; i < 15; i++) {
+    const p = parts[i] ?? new Uint8Array(0);
+    head.setInt32(4 + i * 8, ofs, true);
+    head.setInt32(8 + i * 8, p.length, true);
+    body.push(p);
+    ofs += p.length;
+  }
+  const out = new Uint8Array(ofs);
+  out.set(new Uint8Array(head.buffer), 0);
+  let at = 4 + 15 * 8;
+  for (const p of body) { out.set(p, at); at += p.length; }
+  return out.buffer;
+}
+
+describe("BSP models", () => {
+  it("reads model 0's faces with texture coordinates", () => {
+    const m = parseBsp(tinyBsp())!;
+    expect(m.version).toBe(29);
+    expect(m.parts.map((p) => p.skin)).toEqual(["box"]);
+    expect(m.parts[0]!.positions.length).toBe(2 * 9);
+    expect(m.bounds).toEqual({ min: [0, 0, 0], max: [32, 32, 0] });
+    expect(Math.max(...m.parts[0]!.uvs)).toBe(2);
+    expect(m.textures[0]).toMatchObject({ name: "box" });
+  });
+});

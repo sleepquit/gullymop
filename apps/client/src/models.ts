@@ -1,6 +1,6 @@
-import { parseMd2, parseMd3, parseMdl, type ModelRef, type MultiModel, type Vec3 } from "@gullymop/mapcore";
+import { parseBsp, parseMd2, parseMd3, parseMdl, type ModelRef, type MultiModel, type Vec3 } from "@gullymop/mapcore";
 import * as THREE from "three";
-import { decodePcx, type Rgba } from "./packages";
+import { decodeMiptex, decodePcx, type Rgba } from "./packages";
 import { loadImage } from "./textures";
 import { normalizePath, type VirtualFs } from "./vfs";
 
@@ -24,7 +24,8 @@ function rgbaTexture(img: Rgba): THREE.Texture {
 
 /**
  * Point entity models from the game folder (loose files or inside PAK/PK3
- * archives): Quake .mdl, Quake 2 .md2 (with its PCX skin) and Quake 3 .md3
+ * archives): Quake .mdl, Quake 2 .md2 (with its PCX skin), Quake 3 .md3
+ * and Quake/Half-Life .bsp
  * (skins through the texture library, so shaders and loose images work).
  * Anything else falls back to the entity's box. Loads in the background and
  * calls onLoaded so the scene can be rebuilt.
@@ -81,7 +82,7 @@ export class ModelLibrary {
   }
 
   private async load(ref: ModelRef): Promise<LoadedModel | null> {
-    const kind = /\.(mdl|md2|md3)$/i.exec(ref.path)?.[1]?.toLowerCase();
+    const kind = /\.(mdl|md2|md3|bsp)$/i.exec(ref.path)?.[1]?.toLowerCase();
     if (!kind) return null;
     const path = this.find(ref.path);
     if (!path) return null;
@@ -100,6 +101,16 @@ export class ModelLibrary {
         map = rgbaTexture({ width: mdl.skinWidth, height: mdl.skinHeight, pixels });
       }
       return { parts: [this.part(mdl.positions, mdl.uvs, map, false)], bounds: mdl.bounds };
+    }
+    if (kind === "bsp") {
+      const bsp = parseBsp(buf);
+      if (!bsp) return null;
+      const parts = bsp.parts.map((p) => {
+        const t = bsp.textures.find((x) => x.name.toLowerCase() === p.skin.toLowerCase());
+        const img = t ? decodeMiptex(buf, { name: t.name, offset: t.offset, size: t.size, version: bsp.version === 30 ? 3 : 2 }, bsp.version === 29 ? this.palette() : null) : null;
+        return this.part(p.positions, p.uvs, img ? rgbaTexture(img) : null, false);
+      });
+      return { parts, bounds: bsp.bounds };
     }
     const model: MultiModel | null = kind === "md2" ? parseMd2(buf, ref.skin, ref.frame) : parseMd3(buf, ref.frame);
     if (!model) return null;
