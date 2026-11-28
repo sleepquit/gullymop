@@ -66,7 +66,8 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 - Edits on a 3,000-brush map rebuild in about 50 ms (software GL): reading
   the shared map and brush geometry are cached per brush; the GPU buffers are
   still rebuilt whole. Next: per-layer/texture batches that only change when
-  their brushes do, and a test with 10,000+ brushes and several editors.
+  their brushes do (10,000 brushes: about 90 ms per edit, mostly copying
+  vertex arrays), and a test with several editors on a large map.
 
 ## Format and compatibility
 
