@@ -87,3 +87,24 @@ describe("GameConfig materials", () => {
     expect(lib.localNames()).toEqual(["wall"]);
   });
 });
+
+describe("Quake 3 shaders", () => {
+  it("finds the image to show for each shader", async () => {
+    const { parseShaders } = await import("../src/packages");
+    const text = `
+// a comment
+textures/base_wall/glow { qer_editorimage textures/base_wall/glow_ed.tga
+  surfaceparm nomarks
+  { map $lightmap rgbGen identity }
+  { map textures/base_wall/glow.tga blendFunc GL_DST_COLOR GL_ZERO }
+}
+textures/sfx/fire {
+  { animMap 10 textures/sfx/fire1.tga textures/sfx/fire2.tga }
+}
+models/thing { { map $whiteimage } }`;
+    const m = parseShaders(text);
+    expect(m.get("base_wall/glow")).toBe("textures/base_wall/glow_ed.tga");
+    expect(m.get("sfx/fire")).toBe("textures/sfx/fire1.tga");
+    expect(m.has("models/thing")).toBe(false);
+  });
+});

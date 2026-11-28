@@ -120,6 +120,7 @@ export function collectTextureNames(doc: MapDoc): string[] {
   for (const e of doc.entities) {
     for (const p of e.primitives) {
       if (p.kind === "brush") for (const f of p.faces) names.add(f.texture);
+      else for (const part of opaqueWork(p)?.parts ?? []) names.add(part.texture);
     }
   }
   return [...names];

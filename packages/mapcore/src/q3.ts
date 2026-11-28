@@ -193,3 +193,52 @@ export function brushDefAsBrush(id: string, faces: BrushDefFace[]): import("./ty
     })),
   };
 }
+
+/**
+ * Moves a Quake 3 patch or brush primitive by rewriting its coordinates in
+ * place (everything else in the text stays as written). Returns null for
+ * anything it does not know how to move.
+ */
+export function translateOpaque(raw: string, delta: Vec3, format: (n: number) => string = (n) => String(Math.round(n * 1e6) / 1e6)): string | null {
+  const patch = /\bpatchDef[23]\b/.exec(raw);
+  const brush = /\bbrushDef\b/.exec(raw);
+  const kind = patch ? "patch" : brush ? "brush" : null;
+  if (!kind) return null;
+  // Patch control points are ( x y z u v ) three parentheses deep; brush plane points ( x y z ) one deep.
+  const wantDepth = kind === "patch" ? 3 : 1;
+  const wantCount = kind === "patch" ? 5 : 3;
+  let out = "";
+  let depth = 0;
+  let i = 0;
+  let moved = 0;
+  while (i < raw.length) {
+    const c = raw[i]!;
+    if (c === '"') {
+      const end = raw.indexOf('"', i + 1);
+      const stop = end < 0 ? raw.length : end + 1;
+      out += raw.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (c === "(") {
+      depth++;
+      if (depth === wantDepth) {
+        const close = raw.indexOf(")", i);
+        const inner = close < 0 ? "" : raw.slice(i + 1, close);
+        const parts = inner.trim().split(/\s+/);
+        if (close > 0 && !inner.includes("(") && parts.length === wantCount && parts.every((p) => Number.isFinite(Number(p)))) {
+          const nums = parts.map(Number);
+          for (let k = 0; k < 3; k++) nums[k] = nums[k]! + delta[k]!;
+          out += `( ${nums.map((n, k) => (k < 3 ? format(n) : parts[k]!)).join(" ")} )`;
+          i = close + 1;
+          depth--;
+          moved++;
+          continue;
+        }
+      }
+    } else if (c === ")") depth--;
+    out += c;
+    i++;
+  }
+  return moved > 0 ? out : null;
+}

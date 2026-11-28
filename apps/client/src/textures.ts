@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { TGALoader } from "three/addons/loaders/TGALoader.js";
 import type { TextureSize } from "@gullymop/mapcore";
 import { normalizePath, readVFile, type VFile } from "./vfs";
-import { decodeMiptex, decodeWal, grayPalette, parseWad, pcxPalette, type Rgba, type WadTexture } from "./packages";
+import { decodeMiptex, decodeWal, grayPalette, parseShaders, parseWad, pcxPalette, type Rgba, type WadTexture } from "./packages";
 
 /**
  * Resolves texture names from a map to GPU textures.
@@ -126,6 +126,8 @@ export interface MaterialConfig {
   extensions: string[];
   palette?: string;
   excludes: string[];
+  /** Folder of Quake 3 shader scripts ("scripts"). */
+  shaderSearchPath?: string;
 }
 
 /** A TrenchBroom exclude pattern ("*_norm", "skies/*") as a regular expression. */
@@ -324,7 +326,39 @@ export class TextureLibrary {
 
   private lookup(name: string): VFile | undefined {
     const key = normalizeName(name);
-    return this.index.get(key) ?? this.index.get(key.replace(/^textures\//, ""));
+    const direct = this.index.get(key) ?? this.index.get(key.replace(/^textures\//, ""));
+    if (direct) return direct;
+    // A Quake 3 shader: show the image its script names.
+    const image = this.shaders.get(key.replace(/^textures\//, ""));
+    return image ? this.index.get(normalizeName(image).replace(IMAGE_EXT, "")) : undefined;
+  }
+
+  /** Shader name -> image path, from Quake 3 shader scripts. */
+  private shaders = new Map<string, string>();
+
+  /**
+   * Reads Quake 3 shader scripts (*.shader in the shader folder, "scripts"
+   * unless the game configuration says otherwise) so shader names that are
+   * not image files still show a picture. Returns how many were found.
+   */
+  async indexShaders(entries: VFile[]): Promise<number> {
+    this.shaders.clear();
+    const folder = (this.material?.shaderSearchPath || "scripts").toLowerCase().replace(/^\/+|\/+$/g, "");
+    const scripts = entries.filter((e) => {
+      const p = normalizePath(e.path).toLowerCase();
+      return p.endsWith(".shader") && (p.startsWith(`${folder}/`) || p.includes(`/${folder}/`));
+    });
+    for (const e of scripts) {
+      try {
+        for (const [name, image] of parseShaders(await (await readVFile(e)).text())) if (!this.shaders.has(name)) this.shaders.set(name, image);
+      } catch {
+        // skip unreadable scripts
+      }
+    }
+    const names = new Set(this.names);
+    for (const [name] of this.shaders) if (this.lookup(name)) names.add(name);
+    this.names = [...names].sort();
+    return this.shaders.size;
   }
 
   /** The image for a texture as a file: the room's upload first, else your own (WADs as PNG). */

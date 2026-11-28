@@ -254,7 +254,8 @@ folder, with `GameConfig.cfg` and `.fgd` files picked up from it too. Quake
 and `.pak` and `.pk3` (zip) archives are opened so the textures, WADs, models
 and palettes inside them are found (Quake WADs need `gfx/palette.lmp`, Quake 2
 textures `pics/colormap.pcx`). Point entities whose FGD class has a
-`model(...)` show their Quake `.mdl` model. Missing textures show as colored
+`model(...)` show their Quake `.mdl` model. Quake 3 shader scripts
+(`scripts/*.shader`) give shader names their editor image. Missing textures show as colored
 placeholders with their name.
 
 In a room, the Room tab's **Room textures → Upload…** adds images for everyone (up to 4 MB

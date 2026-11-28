@@ -567,3 +567,18 @@ describe("compact faces", () => {
     expect(got.faces[0]).toEqual(brush.faces[0]);
   });
 });
+
+describe("Quake 3 primitives in a room", () => {
+  it("moves a patch by rewriting its coordinates", async () => {
+    const { parsePatch } = await import("@gullymop/mapcore");
+    const api = await import("../src/index");
+    const text = `{\n"classname" "worldspawn"\n{\npatchDef2\n{\nbase/curve\n( 3 3 0 0 0 )\n(\n( ( 0 0 0 0 0 ) ( 0 32 0 0 0.5 ) ( 0 64 0 0 1 ) )\n( ( 32 0 32 0.5 0 ) ( 32 32 32 0.5 0.5 ) ( 32 64 32 0.5 1 ) )\n( ( 64 0 0 1 0 ) ( 64 32 0 1 0.5 ) ( 64 64 0 1 1 ) )\n)\n}\n}\n}\n`;
+    const doc = new Y.Doc();
+    api.initDocFromMap(doc, parseMap(text));
+    const prim = api.toMapDoc(doc).entities[0]!.primitives[0]!;
+    api.moveBrushes(doc, [prim.id], [8, 16, 24]);
+    const after = api.toMapDoc(doc).entities[0]!.primitives[0]! as { raw: string };
+    expect(parsePatch(after.raw)!.points[2]![2]!.slice(0, 3)).toEqual([72, 80, 24]);
+    expect(serializeMap(api.toMapDoc(doc))).toContain("( 72 80 24 1 1 )");
+  });
+});

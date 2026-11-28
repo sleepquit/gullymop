@@ -8,6 +8,7 @@ import {
   type Face,
   type Primitive,
   type Vec3,
+  translateOpaque,
 } from "@gullymop/mapcore";
 import {
   LOCAL_ORIGIN,
@@ -63,6 +64,13 @@ function parseOrigin(value: string | undefined): Vec3 | undefined {
 }
 
 function moveBrushInTransaction(doc: Y.Doc, r: Roots, id: string, delta: Vec3, lock: boolean): void {
+  const m0 = r.primitives.get(id);
+  if (m0?.get("kind") === "opaque") {
+    // Quake 3 patches and brush primitives: their coordinates move, the rest of the text stays.
+    const moved = translateOpaque(String(m0.get("raw") ?? ""), delta, formatNumber);
+    if (moved) m0.set("raw", moved);
+    return;
+  }
   const brush = readBrush(doc, r, id);
   const m = r.primitives.get(id);
   if (!brush || !m) return;

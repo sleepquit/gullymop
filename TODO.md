@@ -56,10 +56,10 @@ as single values, losing per-face merging.
 
 ## Format and compatibility
 
-- Editing Quake 3 patches and brush primitives (they are drawn and kept
-  exactly, but cannot be moved or reshaped).
-- Quake 3 shaders (`shaderSearchPath`) and the worldspawn `wad` list
-  (`materials.attribute`): every WAD found is read today.
+- Reshaping Quake 3 patches and brush primitives (they are drawn, kept
+  exactly and can be moved, deleted and copied, but not turned or edited).
+- Known difference: every WAD found is read; TrenchBroom reads only those in
+  the worldspawn `wad` key (`materials.attribute`).
 
 ## Project
 

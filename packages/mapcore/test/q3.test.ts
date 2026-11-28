@@ -47,3 +47,23 @@ describe("Quake 3 brush primitives", () => {
     expect(g.vertices).toHaveLength(8);
   });
 });
+
+describe("moving Quake 3 primitives", () => {
+  it("moves patch control points and keeps the rest of the text", async () => {
+    const { translateOpaque } = await import("../src");
+    const moved = translateOpaque(PATCH, [10, 0, -5])!;
+    const p = parsePatch(moved)!;
+    expect(p.points[0]![0]!.slice(0, 3)).toEqual([10, 0, -5]);
+    expect(p.points[1]![1]).toEqual([42, 32, 27, 0.5, 0.5]);
+    expect(moved).toContain("( 3 3 0 0 0 )");
+    expect(moved).toContain("textures/base_wall/concrete");
+  });
+  it("moves brush primitive planes, not texture matrices", async () => {
+    const { translateOpaque } = await import("../src");
+    const moved = translateOpaque(BRUSHDEF, [0, 0, 64])!;
+    const faces = parseBrushDef(moved)!;
+    expect(faces[0]!.matrix).toEqual([0.015625, 0, 0, 0, 0.015625, 0]);
+    const g = computeBrushGeometry(brushDefAsBrush("b", faces));
+    expect(Math.min(...g.vertices.map((v) => v[2]))).toBe(64);
+  });
+});

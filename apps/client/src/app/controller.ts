@@ -95,6 +95,8 @@ async function refreshResources(): Promise<void> {
   textures.setFiles(vfs.entries());
   models.clear();
   const wads = await textures.indexWads(vfs.entries());
+  const shaders = await textures.indexShaders(vfs.entries());
+  if (shaders > 0) S.logMessage("info", `Read ${shaders} Quake 3 shader${shaders === 1 ? "" : "s"}.`);
   if (wads.wads > 0) {
     S.logMessage("info", `Loaded ${wads.textures} textures from ${wads.wads} WAD file${wads.wads === 1 ? "" : "s"}.`);
     if (wads.needsPalette) S.logMessage("warn", "Quake WADs need gfx/palette.lmp (from the game's pak0.pak or folder) for their colors; showing them in gray.");
@@ -228,7 +230,7 @@ function applyDoc(doc: MapDoc, keepCamera: boolean): void {
     }),
   );
   if (!keepCamera && scene.stats.opaquePrimitives > 0) {
-    S.logMessage("info", `${scene.stats.opaquePrimitives} Quake 3 patch or brush-primitive object(s): drawn and kept exactly as written, but not editable.`);
+    S.logMessage("info", `${scene.stats.opaquePrimitives} Quake 3 patch or brush-primitive object(s): drawn, kept exactly as written and movable, but not reshaped.`);
   }
   let hidden = S.hiddenLayers.value;
   if (keepCamera) {

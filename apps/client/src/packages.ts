@@ -152,3 +152,39 @@ export function pcxPalette(buf: ArrayBuffer): Uint8Array | null {
   if (b[b.length - 769] !== 0x0c) return null;
   return b.slice(b.length - 768);
 }
+
+/**
+ * Quake 3 shader scripts (scripts/*.shader): for each shader, the image the
+ * editor should show: its qer_editorimage, else the first stage's map
+ * (skipping $lightmap and $whiteimage). Names are lower case, with a
+ * leading "textures/" removed; image paths keep their extension.
+ */
+export function parseShaders(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const src = text.replace(/\/\/[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const tokens = src.match(/[{}]|"[^"]*"|[^\s{}]+/g) ?? [];
+  let i = 0;
+  while (i < tokens.length) {
+    const name = tokens[i++]!;
+    if (name === "{" || name === "}") continue;
+    if (tokens[i] !== "{") continue;
+    i++;
+    let depth = 1;
+    let editor: string | undefined;
+    let firstMap: string | undefined;
+    while (i < tokens.length && depth > 0) {
+      const t = tokens[i++]!;
+      if (t === "{") depth++;
+      else if (t === "}") depth--;
+      else {
+        const key = t.toLowerCase();
+        if (key === "qer_editorimage" && depth === 1) editor ??= tokens[i];
+        else if ((key === "map" || key === "clampmap") && depth === 2 && !firstMap && tokens[i] && !tokens[i]!.startsWith("$")) firstMap = tokens[i];
+        else if (key === "animmap" && depth === 2 && !firstMap && tokens[i + 1] && !tokens[i + 1]!.startsWith("$")) firstMap = tokens[i + 1];
+      }
+    }
+    const image = (editor ?? firstMap)?.replace(/^"|"$/g, "");
+    if (image) out.set(name.replace(/^"|"$/g, "").toLowerCase().replace(/^textures\//, ""), image);
+  }
+  return out;
+}
