@@ -8,7 +8,7 @@ import { WebSocket } from "ws";
 import { WebsocketProvider } from "y-websocket";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { classname, getProperty, parseMap, serializeMap } from "@gullymop/mapcore";
-import { setProperty, toMapDoc } from "@gullymop/doc";
+import { deleteBrushes, deleteEntities, insertObjects, setProperty, toMapDoc } from "@gullymop/doc";
 import { loadConfig } from "../src/config";
 import { startServer, type RunningServer } from "../src/server";
 
@@ -224,6 +224,44 @@ describe("live collaboration", () => {
       const s = server.manager.summary(server.manager.get(room.id)!);
       return s.editors === 1 && s.spectators === 1;
     });
+  });
+});
+
+describe("recently deleted", () => {
+  const list = async (roomId: string, name = "Look") => {
+    const j = await api("POST", `/api/rooms/${roomId}/join`, { name, clientId: `look-${Math.random().toString(36).slice(2, 10)}` });
+    const res = await fetch(url(`/api/rooms/${roomId}/deleted`), { headers: { Authorization: `Bearer ${j.body.ticket}` } });
+    return ((await res.json()) as any).items as any[];
+  };
+
+  it("remembers what was deleted, by whom, and forgets it once it is back", async () => {
+    const { room } = await createRoom({ mapText: fixture("valve-layers.map") });
+    const a = await connected(room.id, { name: "Ann" });
+    const map = toMapDoc(a.doc);
+    const brush = map.entities[0]!.primitives[0]!;
+    deleteBrushes(a.doc, [brush.id]);
+    await waitFor(() => !server.manager.get(room.id)!.doc.getMap("primitives").has(brush.id));
+    const items = await list(room.id);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ id: brush.id, kind: "brush", by: "Ann", parentId: map.entities[0]!.id });
+    expect(items[0].data.faces).toHaveLength(brush.kind === "brush" ? brush.faces.length : 0);
+
+    // Putting it back (same id) takes it off the list.
+    insertObjects(a.doc, { primitives: [{ entityId: map.entities[0]!.id, primitive: items[0].data }] });
+    await waitFor(() => server.manager.get(room.id)!.doc.getMap("primitives").has(brush.id));
+    expect(await list(room.id)).toEqual([]);
+  });
+
+  it("lists a deleted entity once, with its brushes", async () => {
+    const { room } = await createRoom({ mapText: fixture("valve-layers.map") });
+    const a = await connected(room.id, { name: "Ann" });
+    const group = toMapDoc(a.doc).entities[3]!; // a group holding a brush
+    deleteEntities(a.doc, [group.id]);
+    await waitFor(() => !server.manager.get(room.id)!.doc.getMap("entities").has(group.id));
+    const items = await list(room.id);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ id: group.id, kind: "entity" });
+    expect(items[0].data.primitives).toHaveLength(group.primitives.length);
   });
 });
 

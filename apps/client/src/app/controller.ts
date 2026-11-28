@@ -1,6 +1,7 @@
 import { batch } from "@preact/signals";
 import {
   diffAgainst,
+  insertObjects,
   isEmptyDiff,
   restoreAll,
   setTextureEntry,
@@ -515,6 +516,8 @@ export async function joinRoomById(id: string, password: string | undefined, spe
       S.connection.value = joined.state === "connected" ? (joined.ready ? "connected" : "loading") : joined.state;
       S.docTick.value++;
     };
+    joined.onDeletedChanged = () => void refreshDeleted();
+    void refreshDeleted();
     joined.onChatRemoved = (id: string) => {
       S.chat.value = S.chat.value.filter((m) => m.id !== id);
     };
@@ -839,6 +842,38 @@ export async function shareMyTextures(): Promise<void> {
 // ---------------------------------------------------------------------------
 // History
 // ---------------------------------------------------------------------------
+
+export async function refreshDeleted(): Promise<void> {
+  const session = S.session.value;
+  if (!session) return;
+  try {
+    S.recentlyDeleted.value = await session.listDeleted();
+  } catch {
+    /* keep the old list */
+  }
+}
+
+/** Puts a deleted brush or entity back where it was (an ordinary edit: Ctrl+Z takes it away again). */
+export function restoreDeleted(item: import("../session").DeletedItem): void {
+  const session = S.session.value;
+  const doc = S.currentDoc.value;
+  if (!session || !doc || !S.canEdit.value) return;
+  const exists = doc.entities.some((e) => e.id === item.id || e.primitives.some((p) => p.id === item.id));
+  if (exists) {
+    S.notify("info", "It is already back.");
+    return;
+  }
+  session.undo.stopCapturing();
+  if (item.kind === "entity") {
+    insertObjects(session.doc, { entities: [item.data as import("@gullymop/mapcore").Entity] });
+    setSelection({ entities: new Set([item.id]), brushes: new Set() });
+  } else {
+    const parent = doc.entities.find((e) => e.id === item.parentId) ?? doc.entities[0]!;
+    insertObjects(session.doc, { primitives: [{ entityId: parent.id, primitive: item.data as import("@gullymop/mapcore").Primitive }] });
+    setSelection({ entities: new Set(), brushes: new Set([item.id]) });
+  }
+  session.undo.stopCapturing();
+}
 
 export async function refreshCheckpoints(): Promise<void> {
   const session = S.session.value;

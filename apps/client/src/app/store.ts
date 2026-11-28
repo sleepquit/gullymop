@@ -184,6 +184,8 @@ export const checkpoints = signal<CheckpointSummary[]>([]);
 export const reviewing = signal<Reviewing | undefined>(undefined);
 export const roomTextures = signal<Array<[string, { hash: string; ext: string; bytes: number; by: string; at: number }]>>([]);
 export const isAdmin = signal(false);
+/** What was deleted from the room lately (newest last). */
+export const recentlyDeleted = signal<import("../session").DeletedItem[]>([]);
 /** People whose chat messages you hid (their client ids). */
 export const mutedPeople = signal<Set<string>>(new Set(stored<string[]>("mutedPeople", [])));
 

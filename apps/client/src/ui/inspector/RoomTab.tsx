@@ -243,6 +243,33 @@ function History(): JSX.Element {
         </ul>
       )}
       {reviewing ? <Review /> : null}
+      <RecentlyDeleted />
+    </>
+  );
+}
+
+/** What was deleted lately, by whom, with a way to put each back. */
+function RecentlyDeleted(): JSX.Element | null {
+  const items = [...S.recentlyDeleted.value].reverse();
+  if (items.length === 0) return null;
+  return (
+    <>
+      <SectionTitle count={items.length}>Recently deleted</SectionTitle>
+      <ul class="list" style={{ maxHeight: "160px" }}>
+        {items.map((d) => (
+          <li>
+            <span class="grow" title={d.label}>
+              {d.label}
+            </span>
+            <span class="sub">
+              {d.by} · {timeAgo(d.at)}
+            </span>
+            <button type="button" class="btn small" disabled={!S.canEdit.value} title="Put it back where it was" onClick={() => C.restoreDeleted(d)}>
+              Restore
+            </button>
+          </li>
+        ))}
+      </ul>
     </>
   );
 }

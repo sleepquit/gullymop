@@ -11,7 +11,7 @@ import {
   toMapDoc,
   type TextureEntry,
 } from "@gullymop/doc";
-import type { MapDoc } from "@gullymop/mapcore";
+import type { Entity, MapDoc, Primitive } from "@gullymop/mapcore";
 import { authed, fetchTexture, joinRoom, uploadTexture, type CheckpointSummary, type RoomSummary, type UploadedTexture } from "./api";
 
 /** What each person shares with everyone else through Yjs awareness. */
@@ -19,6 +19,16 @@ export interface PresenceState {
   user: { name: string; color: string; clientId: string };
   camera?: { position: [number, number, number]; direction: [number, number, number] };
   selection?: { entities: string[]; brushes: string[] };
+}
+
+export interface DeletedItem {
+  id: string;
+  kind: "brush" | "entity";
+  label: string;
+  parentId?: string;
+  by: string;
+  at: number;
+  data: Primitive | Entity;
 }
 
 export interface Peer {
@@ -74,6 +84,8 @@ export type ConnectionState = "connecting" | "connected" | "disconnected";
 export class Session {
   readonly doc = new Y.Doc();
   private reader: MapDocReader;
+  /** The room's recently deleted list changed. */
+  onDeletedChanged?: () => void;
   /** A message the owner or an admin removed. */
   onChatRemoved?: (id: string) => void;
   readonly undo: Y.UndoManager;
@@ -122,7 +134,12 @@ export class Session {
       const data = JSON.parse(decoding.readVarString(decoder)) as
         | { t: "history"; messages: ChatMessage[] }
         | { t: "msg"; message: ChatMessage }
-        | { t: "delete"; id: string };
+        | { t: "delete"; id: string }
+        | { t: "deleted" };
+      if (data.t === "deleted") {
+        this.onDeletedChanged?.();
+        return;
+      }
       if (data.t === "delete") {
         this.chat = this.chat.filter((m) => m.id !== data.id);
         this.onChatRemoved?.(data.id);
@@ -205,6 +222,11 @@ export class Session {
 
   upload(name: string, file: Blob, ext: string): Promise<UploadedTexture> {
     return uploadTexture(this.roomId, this.ticket, name, file, ext);
+  }
+
+  /** What was deleted from the room lately (newest last). */
+  async listDeleted(): Promise<DeletedItem[]> {
+    return (await authed<{ items: DeletedItem[] }>("GET", `/api/rooms/${this.roomId}/deleted`, this.ticket)).items;
   }
 
   async listCheckpoints(): Promise<CheckpointSummary[]> {

@@ -12,7 +12,7 @@ import { RoomError, RoomManager, cleanName, type CheckpointInfo } from "./rooms"
 import { AdminStore } from "./admins";
 import { LICENSES, licenseById } from "./licenses";
 import { RateLimiter, signAdminToken, signTicket, verifyAdminToken, verifyTicket, type Role } from "./security";
-import { attachConnection, broadcastChatRemoval } from "./sync";
+import { attachConnection, broadcastChatRemoval, broadcastDeletedChange } from "./sync";
 
 export interface RunningServer {
   port: number;
@@ -104,6 +104,12 @@ const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
 
 export async function startServer(config: ServerConfig): Promise<RunningServer> {
   const manager = new RoomManager(config);
+  manager.setRoomHook((room) => {
+    room.onDeletedChange = () => {
+      manager.touch(room);
+      broadcastDeletedChange(room);
+    };
+  });
   const createLimiter = new RateLimiter(config.createsPerHour, 3_600_000);
   const joinLimiter = new RateLimiter(30, 60_000);
   const uploadLimiter = new RateLimiter(40, 60_000);
@@ -412,6 +418,15 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
     const tex = /^\/api\/rooms\/([A-Za-z0-9]+)\/textures(?:\/([0-9a-f]{64}))?$/.exec(path);
     if (tex) return handleTextures(req, res, tex[1]!, tex[2]);
+
+    const deleted = /^\/api\/rooms\/([A-Za-z0-9]+)\/deleted$/.exec(path);
+    if (deleted && method === "GET") {
+      const room = manager.get(deleted[1]!);
+      if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
+      ticketFor(req, room.meta.id);
+      void room.doc; // load it, so the list is current
+      return sendJson(res, 200, { items: room.meta.recentlyDeleted ?? [] });
+    }
 
     const chatDel = /^\/api\/rooms\/([A-Za-z0-9]+)\/chat\/([0-9a-f-]{36})$/.exec(path);
     if (chatDel && method === "DELETE") {

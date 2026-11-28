@@ -117,12 +117,13 @@ four editors per room each moving a brush and their cursor four times a second:
 | Busy rooms | Map size | Server memory (RSS) |
 |---|---|---|
 | 0 (30 stored) | – | 67 MB |
-| 10 | 1,500 brushes each | about 580–630 MB |
-| 10 busy, 20 more stored | 1,500 brushes each | 542 MB peak |
+| 10 | 1,500 brushes each | about 650–720 MB |
 
-That is roughly 50 MB per busy room with a large map; the starter room is a
-few MB. A 1 GB VPS comfortably holds about a dozen busy rooms with
-large maps, or many more with small ones. Node keeps memory it has freed for
+That is roughly 60–70 MB per busy room with a large map (the shared map plus
+the plain copy kept for *Recently deleted*); the starter room is a few MB.
+Rooms nobody is in are dropped from memory, so stored rooms cost nothing.
+A 1 GB VPS comfortably holds about ten busy rooms with large maps, or many
+more with small ones. Node keeps memory it has freed for
 reuse, so after a busy spell the number stays high but stops growing. Watch
 `memoryMB` on `/api/health`, and lower `GULLYMOP_MAX_ROOMS` or
 `GULLYMOP_MAX_MAP_BYTES` on a small machine.

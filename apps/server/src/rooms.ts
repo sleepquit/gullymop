@@ -18,6 +18,7 @@ import {
 } from "@gullymop/doc";
 import { parseMap, type MapDoc } from "@gullymop/mapcore";
 import { BlobStore, validTextureName } from "./blobs";
+import { DELETED_TTL_MS, MAX_DELETED, trackDeletions, type DeletedItem } from "./deletions";
 
 /** Transactions where the server puts bad texture entries right. */
 const GUARD_ORIGIN = "texture-guard";
@@ -80,6 +81,8 @@ export interface RoomMeta {
   publicMap?: PublicInfo;
   /** Facts about the map, kept so listings need not load the document. */
   stats?: RoomStats;
+  /** What was deleted lately, newest last (see deletions.ts). */
+  recentlyDeleted?: DeletedItem[];
 }
 
 export interface RoomStats {
@@ -182,6 +185,8 @@ export class Room {
   readonly conns = new Map<WebSocket, ConnInfo>();
   /** When the last connection left, while the document is still loaded. */
   emptySince: number | null = null;
+  /** Called when the recently deleted list changes (to tell connected people). */
+  onDeletedChange?: () => void;
   /** Texture files this room may point at: its uploads, its manifest, its checkpoints. */
   readonly knownHashes = new Set<string>();
 
@@ -365,15 +370,47 @@ export class RoomManager {
     }
   }
 
+  /** Called for every room as it is created or read (server wiring). */
+  private onRoomLoaded?: (room: Room) => void;
+
+  /** Wires every room, those already read and those to come. */
+  setRoomHook(fn: (room: Room) => void): void {
+    this.onRoomLoaded = fn;
+    for (const room of this.rooms.values()) fn(room);
+  }
+
   private newRoom(meta: RoomMeta): Room {
-    return new Room(meta, (room, doc) => {
+    const room = new Room(meta, (room, doc) => {
       const statePath = join(this.roomsDir, `${room.meta.id}.ydoc`);
       if (existsSync(statePath)) Y.applyUpdate(doc, readFileSync(statePath), "load");
       this.attach(room, doc);
     });
+    this.onRoomLoaded?.(room);
+    return room;
   }
 
   private attach(room: Room, doc: Y.Doc): void {
+    trackDeletions(
+      doc,
+      (origin) => (origin && typeof origin === "object" ? (room.conns.get(origin as WebSocket)?.name ?? null) : null),
+      (items) => {
+        const now = Date.now();
+        const list = (room.meta.recentlyDeleted ?? []).filter((d) => now - d.at < DELETED_TTL_MS);
+        list.push(...items);
+        room.meta.recentlyDeleted = list.slice(-MAX_DELETED);
+        room.onDeletedChange?.();
+      },
+      (ids) => {
+        const list = room.meta.recentlyDeleted;
+        if (!list?.length) return;
+        const back = new Set(ids);
+        const next = list.filter((d) => !back.has(d.id));
+        if (next.length !== list.length) {
+          room.meta.recentlyDeleted = next;
+          room.onDeletedChange?.();
+        }
+      },
+    );
     for (const e of textureManifest(doc).values()) room.knownHashes.add(e.hash);
     for (const cp of room.meta.checkpoints ?? []) for (const h of cp.hashes) room.knownHashes.add(h);
     this.guardTextures(room, doc);

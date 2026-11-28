@@ -1,5 +1,6 @@
 export {
   INIT_ORIGIN,
+  readPrimitive,
   MapDocReader,
   LOCAL_ORIGIN,
   docFormat,
