@@ -5,6 +5,7 @@ import * as syncProtocol from "y-protocols/sync";
 import type * as Y from "yjs";
 import { WebSocket } from "ws";
 import type { ConnInfo, Room } from "./rooms";
+import { RateLimiter } from "./security";
 
 /**
  * The y-websocket wire protocol: message type 0 is document sync, type 1 is
@@ -27,6 +28,9 @@ function send(ws: WebSocket, message: Uint8Array): void {
     if (err) ws.close();
   });
 }
+
+/** At most 15 chat messages per 10 seconds from one address, however many tabs. */
+const chatPerAddress = new RateLimiter(15, 10_000);
 
 /** Presence holds a camera, a selection (up to 1,000 ids) and what is being dragged. */
 const MAX_PRESENCE_BYTES = 64 * 1024;
@@ -76,6 +80,11 @@ export function sanitizeAwareness(room: Room, ws: WebSocket, info: ConnInfo, upd
     encoding.writeVarString(enc, k.json);
   }
   return encoding.toUint8Array(enc);
+}
+
+/** Tells everyone in the room it became read only (too big). */
+export function broadcastReadOnly(room: Room): void {
+  broadcast(room, chatFrame({ t: "readonly", reason: "This room's map reached the size limit, so it is read only now. Download it and start a new room to keep going." }));
 }
 
 /** Tells everyone in the room that the recently deleted list changed. */
@@ -174,7 +183,7 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
         if (syncType === syncProtocol.messageYjsSyncStep1) {
           syncProtocol.readSyncStep1(decoder, enc, room.doc);
           if (encoding.length(enc) > 1) send(ws, encoding.toUint8Array(enc));
-        } else if (info.role === "editor") {
+        } else if (info.role === "editor" && !room.meta.full) {
           if (syncType === syncProtocol.messageYjsSyncStep2) syncProtocol.readSyncStep2(decoder, room.doc, ws);
           else if (syncType === syncProtocol.messageYjsUpdate) syncProtocol.readUpdate(decoder, room.doc, ws);
         }
@@ -183,6 +192,8 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
         const now = Date.now();
         while (chatTimes.length && now - chatTimes[0]! > 10_000) chatTimes.shift();
         if (chatTimes.length >= 6) return;
+        // And across all of one address's connections.
+        if (info.ip && !chatPerAddress.take(info.ip, now)) return;
         chatTimes.push(now);
         const message = room.addChat(info.clientId, info.name, text);
         if (message) {

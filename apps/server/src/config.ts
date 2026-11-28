@@ -27,6 +27,10 @@ export interface ServerConfig {
   maxTextureBytes: number;
   /** Largest texture width or height in pixels. */
   maxTextureSize: number;
+  /** A room whose saved map grows past this becomes read only. */
+  maxRoomBytes: number;
+  /** Words not allowed in room and display names (lowercase). */
+  blockedWords: string[];
   /** Most textures one room may hold. */
   maxRoomTextures: number;
   /** Most total texture bytes one room may hold. */
@@ -66,9 +70,25 @@ export function loadConfig(
     allowUnlisted: env["GULLYMOP_ALLOW_UNLISTED"] === "1",
     maxTextureBytes: Number(env["GULLYMOP_MAX_TEXTURE_BYTES"] ?? 4 * 1024 * 1024),
     maxTextureSize: Number(env["GULLYMOP_MAX_TEXTURE_SIZE"] ?? 4096),
+    maxRoomBytes: Number(env["GULLYMOP_MAX_ROOM_BYTES"] ?? 32 * 1024 * 1024),
+    blockedWords: loadWords(env["GULLYMOP_BLOCKED_WORDS_FILE"]),
     maxRoomTextures: Number(env["GULLYMOP_MAX_ROOM_TEXTURES"] ?? 500),
     maxRoomTextureBytes: Number(env["GULLYMOP_MAX_ROOM_TEXTURE_BYTES"] ?? 64 * 1024 * 1024),
     ...overrides,
   };
   return config;
+}
+
+/** One word or phrase per line; blank lines and lines starting with # are skipped. */
+function loadWords(path: string | undefined): string[] {
+  if (!path) return [];
+  try {
+    return readFileSync(path, "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.trim().toLowerCase())
+      .filter((l) => l && !l.startsWith("#"));
+  } catch (e) {
+    console.error(`Could not read GULLYMOP_BLOCKED_WORDS_FILE ${path}:`, e);
+    return [];
+  }
 }

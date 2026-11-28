@@ -519,6 +519,8 @@ export async function joinRoomById(id: string, password: string | undefined, spe
       S.docTick.value++;
     };
     joined.onDeletedChanged = () => void refreshDeleted();
+    joined.onReadOnly = (reason) => S.notify("warn", reason);
+    if (joined.room.full) S.notify("warn", "This room's map reached the size limit, so it is read only. Download it and start a new room to keep going.");
     void refreshDeleted();
     joined.onChatRemoved = (id: string) => {
       S.chat.value = S.chat.value.filter((m) => m.id !== id);

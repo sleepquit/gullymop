@@ -81,6 +81,8 @@ export interface RoomMeta {
   publicMap?: PublicInfo;
   /** Facts about the map, kept so listings need not load the document. */
   stats?: RoomStats;
+  /** Set when the saved map grew past the size limit: nobody can edit any more. */
+  full?: boolean;
   /** What was deleted lately, newest last (see deletions.ts). */
   recentlyDeleted?: DeletedItem[];
 }
@@ -142,6 +144,8 @@ export interface ConnInfo {
   name: string;
   role: Role;
   awarenessIds: Set<number>;
+  /** Address the connection came from (for per-address limits). */
+  ip?: string;
   /** Said goodbye before closing: no seat hold. */
   leaving?: boolean;
 }
@@ -163,6 +167,8 @@ export interface RoomSummary {
   pinned: boolean;
   /** Present when the map is listed in public maps. */
   publicMap: { license: string; author: string } | null;
+  /** The map reached the size limit: nobody can edit. */
+  full: boolean;
 }
 
 export class RoomError extends Error {
@@ -185,6 +191,8 @@ export class Room {
   readonly conns = new Map<WebSocket, ConnInfo>();
   /** When the last connection left, while the document is still loaded. */
   emptySince: number | null = null;
+  /** Called when the room becomes read only because it got too big. */
+  onFull?: () => void;
   /** Called when the recently deleted list changes (to tell connected people). */
   onDeletedChange?: () => void;
   /** Texture files this room may point at: its uploads, its manifest, its checkpoints. */
@@ -487,7 +495,12 @@ export class RoomManager {
     if (!this.rooms.has(room.meta.id)) return;
     // An unloaded room's document is already on disk as it was last saved.
     if (room.loaded) {
-      this.writeAtomic(join(this.roomsDir, `${room.meta.id}.ydoc`), Y.encodeStateAsUpdate(room.doc));
+      const state = Y.encodeStateAsUpdate(room.doc);
+      this.writeAtomic(join(this.roomsDir, `${room.meta.id}.ydoc`), state);
+      if (state.length > this.config.maxRoomBytes && !room.meta.full) {
+        room.meta.full = true;
+        room.onFull?.();
+      }
       room.meta.stats = statsOf(room.doc);
     }
     this.writeAtomic(join(this.roomsDir, `${room.meta.id}.json`), JSON.stringify(room.meta));
@@ -560,6 +573,7 @@ export class RoomManager {
       createdAt: meta.createdAt,
       lastActivity: meta.lastActivity,
       pinned: meta.pinned,
+      full: meta.full === true,
       publicMap: meta.publicMap ? { license: meta.publicMap.license, author: meta.publicMap.author } : null,
       expiresAt: meta.pinned ? null : meta.lastActivity + this.config.idleDays * 86_400_000,
     };

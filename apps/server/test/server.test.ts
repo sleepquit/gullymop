@@ -265,6 +265,32 @@ describe("recently deleted", () => {
   });
 });
 
+describe("limits", () => {
+  const restartWith = async (overrides: Record<string, unknown>) => {
+    await server.close();
+    server = await startServer(loadConfig({}, { port: 0, host: "127.0.0.1", dataDir: dir, clientDist: undefined, ...overrides } as any));
+  };
+
+  it("makes a room read only once its map passes the size limit", async () => {
+    await restartWith({ maxRoomBytes: 3000 });
+    const { room } = await createRoom({ mapText: fixture("valve-layers.map") });
+    const live = server.manager.get(room.id)!;
+    server.manager.saveNow(live);
+    expect(live.meta.full).toBe(true);
+    const a = await connected(room.id);
+    expect(a.role).toBe("spectator");
+    expect((await api("GET", `/api/rooms/${room.id}`)).body.room.full).toBe(true);
+  });
+
+  it("refuses names with blocked words", async () => {
+    await restartWith({ blockedWords: ["badword"] });
+    expect((await api("POST", "/api/rooms", { name: "My BadWord room" })).status).toBe(400);
+    const { room } = await createRoom({ name: "Fine" });
+    const res = await api("POST", `/api/rooms/${room.id}/join`, { name: "badword99", clientId: "client-name-1" });
+    expect(res.status).toBe(400);
+  });
+});
+
 describe("presence", () => {
   it("shows the name on the ticket, whatever the client claims", async () => {
     const { room } = await createRoom();

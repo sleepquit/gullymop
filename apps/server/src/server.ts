@@ -12,7 +12,7 @@ import { RoomError, RoomManager, cleanName, type CheckpointInfo } from "./rooms"
 import { AdminStore } from "./admins";
 import { LICENSES, licenseById } from "./licenses";
 import { RateLimiter, signAdminToken, signTicket, verifyAdminToken, verifyTicket, type Role } from "./security";
-import { attachConnection, broadcastChatRemoval, broadcastDeletedChange } from "./sync";
+import { attachConnection, broadcastChatRemoval, broadcastDeletedChange, broadcastReadOnly } from "./sync";
 import { REPORT_REASONS, ReportStore } from "./reports";
 
 export interface RunningServer {
@@ -106,6 +106,7 @@ const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
 export async function startServer(config: ServerConfig): Promise<RunningServer> {
   const manager = new RoomManager(config);
   manager.setRoomHook((room) => {
+    room.onFull = () => broadcastReadOnly(room);
     room.onDeletedChange = () => {
       manager.touch(room);
       broadcastDeletedChange(room);
@@ -118,6 +119,15 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   const loginLimiter = new RateLimiter(8, 10 * 60_000);
   const reportLimiter = new RateLimiter(5, 3_600_000);
   const reports = new ReportStore(config.dataDir, config.secret);
+  /** Whether a name contains a word from GULLYMOP_BLOCKED_WORDS_FILE. */
+  const blocked = (name: string): boolean => {
+    const n = name.toLowerCase();
+    return config.blockedWords.some((w) => n.includes(w));
+  };
+  const allowed = (name: string): string => {
+    if (blocked(name)) throw new RoomError(400, "That name is not allowed here. Pick another.");
+    return name;
+  };
   const admins = new AdminStore(config.dataDir);
 
   const clientIp = (req: IncomingMessage): string => {
@@ -424,7 +434,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       if (!createLimiter.take(clientIp(req))) throw new RoomError(429, "Too many rooms created. Try again later.");
       const body = await readJson(req, config.maxMapBytes + 64 * 1024);
       const { room, ownerKey } = manager.create({
-        name: cleanName(body["name"], "Untitled room"),
+        name: allowed(cleanName(body["name"], "Untitled room")),
         password: typeof body["password"] === "string" && body["password"] !== "" ? body["password"] : undefined,
         maxEditors: typeof body["maxEditors"] === "number" ? body["maxEditors"] : undefined,
         listed: typeof body["listed"] === "boolean" ? body["listed"] : undefined,
@@ -512,8 +522,9 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         if (!room.checkPassword(typeof body["password"] === "string" ? body["password"] : undefined)) {
           throw new RoomError(401, "Wrong password.");
         }
-        const role: Role = body["spectate"] === true || !room.hasFreeSeat(clientId) ? "spectator" : "editor";
+        const role: Role = body["spectate"] === true || room.meta.full || !room.hasFreeSeat(clientId) ? "spectator" : "editor";
         const name = cleanName(body["name"], "Guest", 32);
+        if (blocked(name)) throw new RoomError(400, "That name is not allowed here. Pick another.");
         const ticket = signTicket(
           { roomId: room.meta.id, clientId, name, role, exp: Date.now() + TICKET_TTL_MS },
           config.secret,
@@ -582,7 +593,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       attachConnection(
         room,
         ws,
-        { clientId: ticket.clientId, name: ticket.name, role: ticket.role, awarenessIds: new Set() },
+        { clientId: ticket.clientId, name: ticket.name, role: ticket.role, awarenessIds: new Set(), ip: clientIp(req) },
         () => manager.touch(room),
       );
     });

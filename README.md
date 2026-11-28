@@ -326,6 +326,8 @@ The server reads these environment variables (all optional):
 | `GULLYMOP_MAX_MAP_BYTES` | 8 MB | Largest `.map` accepted when creating a room |
 | `GULLYMOP_MAX_TEXTURE_BYTES` | 4 MB | Largest single texture upload |
 | `GULLYMOP_MAX_TEXTURE_SIZE` | `4096` | Largest texture width or height in pixels |
+| `GULLYMOP_MAX_ROOM_BYTES` | 32 MB | A room whose saved map grows past this becomes read only (download it and start a new room) |
+| `GULLYMOP_BLOCKED_WORDS_FILE` | none | A text file of words or phrases (one per line, `#` comments) not allowed in room and display names |
 | `GULLYMOP_MAX_ROOM_TEXTURES` | `500` | Textures per room |
 | `GULLYMOP_MAX_ROOM_TEXTURE_BYTES` | 64 MB | Total texture bytes per room |
 | `GULLYMOP_CREATES_PER_HOUR` | `20` | Rooms one IP address may create per hour |

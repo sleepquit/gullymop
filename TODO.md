@@ -46,11 +46,9 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Safety and moderation (before an open public instance)
 
-- A word filter for room and display names (lengths are capped).
 - Texture uploads: re-encoding to strip metadata (type is sniffed from the
   bytes and the header's size is checked; there is no image decoder on the
   server yet).
-- Per-room storage caps beyond textures; per-IP limits on chat.
 
 ## Public maps
 

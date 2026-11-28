@@ -14,6 +14,8 @@ export interface RoomSummary {
   expiresAt: number | null;
   pinned: boolean;
   publicMap: { license: string; author: string } | null;
+  /** The map reached the size limit: nobody can edit. */
+  full?: boolean;
 }
 
 export interface JoinResult {

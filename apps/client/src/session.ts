@@ -87,12 +87,15 @@ export type ConnectionState = "connecting" | "connected" | "disconnected";
 export class Session {
   readonly doc = new Y.Doc();
   private reader: MapDocReader;
+  /** The room became read only (it got too big). */
+  onReadOnly?: (reason: string) => void;
   /** The room's recently deleted list changed. */
   onDeletedChanged?: () => void;
   /** A message the owner or an admin removed. */
   onChatRemoved?: (id: string) => void;
   readonly undo: Y.UndoManager;
-  readonly role: "editor" | "spectator";
+  /** Becomes "spectator" if the room turns read only while you are in it. */
+  role: "editor" | "spectator";
   room: RoomSummary;
   state: ConnectionState = "connecting";
   synced = false;
@@ -138,7 +141,14 @@ export class Session {
         | { t: "history"; messages: ChatMessage[] }
         | { t: "msg"; message: ChatMessage }
         | { t: "delete"; id: string }
-        | { t: "deleted" };
+        | { t: "deleted" }
+        | { t: "readonly"; reason: string };
+      if (data.t === "readonly") {
+        this.role = "spectator";
+        this.onReadOnly?.(data.reason);
+        this.onState?.();
+        return;
+      }
       if (data.t === "deleted") {
         this.onDeletedChanged?.();
         return;
