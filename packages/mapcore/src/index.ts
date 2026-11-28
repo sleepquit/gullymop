@@ -43,7 +43,7 @@ export {
   type FgdReader,
   type PropertyDef,
 } from "./fgd";
-export { classname, cloneEntity, docsEqual, getProperty, removeProperty, setProperty, worldspawn } from "./entity";
+export { classname, cloneEntity, describeDuplicateKeys, docsEqual, duplicateKeys, getProperty, removeProperty, setProperty, worldspawn } from "./entity";
 export {
   IDENTITY,
   about,

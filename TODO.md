@@ -55,7 +55,6 @@ a checkpoint timeline, a "not downloaded" warning on rooms that expire soon.
 ## Format and compatibility
 
 - Quake 2 `.wal` textures and `.pk3` (zip) archives.
-- Duplicate property keys in a `.map` entity collapse on import.
 - Quake 2/3 and Hexen 2/Daikatana variants beyond preserving them.
 - Games with their own texture/material systems (more `GameConfig.cfg` fields).
 

@@ -9,6 +9,7 @@ import {
   type HistoryDiff,
 } from "@gullymop/doc";
 import {
+  describeDuplicateKeys,
   indexEntities,
   loadFgd,
   parseGameConfig,
@@ -152,6 +153,8 @@ export async function refreshMap(opts: { keepCamera?: boolean } = {}): Promise<v
   } else if (S.selectedMap.value) {
     try {
       doc = parseMap(await vfs.readText(S.selectedMap.value));
+      const dup = describeDuplicateKeys(doc);
+      if (dup) S.logMessage("warn", `${S.selectedMap.value}: ${dup}`);
     } catch (e) {
       S.notify("error", `${S.selectedMap.value}: ${errorText(e)}`);
     }
@@ -705,6 +708,8 @@ export async function shareLocal(): Promise<void> {
     return;
   }
   try {
+    const dup = describeDuplicateKeys(doc);
+    if (dup) S.logMessage("warn", dup);
     await startRoom({ mapText: serializeMap(doc) });
   } catch (e) {
     S.notify("error", errorText(e));

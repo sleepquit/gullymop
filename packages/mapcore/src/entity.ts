@@ -44,3 +44,27 @@ export function cloneEntity(entity: Entity, newId: () => string = () => globalTh
     primitives: entity.primitives.map((p) => clonePrimitive(p, newId)),
   };
 }
+
+/** Keys an entity lists more than once (a .map may; the engine keeps the last value). */
+export function duplicateKeys(e: Entity): string[] {
+  const seen = new Set<string>();
+  const dup = new Set<string>();
+  for (const [k] of e.properties) {
+    if (seen.has(k)) dup.add(k);
+    seen.add(k);
+  }
+  return [...dup];
+}
+
+/** One line describing repeated keys in a map, or null when there are none. */
+export function describeDuplicateKeys(doc: MapDoc): string | null {
+  const hits = doc.entities
+    .map((e, i) => ({ i, name: classname(e) ?? "entity", keys: duplicateKeys(e) }))
+    .filter((h) => h.keys.length > 0);
+  if (hits.length === 0) return null;
+  const sample = hits
+    .slice(0, 3)
+    .map((h) => `#${h.i} ${h.name} (${h.keys.join(", ")})`)
+    .join("; ");
+  return `${hits.length} entit${hits.length === 1 ? "y lists" : "ies list"} a key more than once: ${sample}${hits.length > 3 ? "; …" : ""}. Rooms keep the last value of each, as the Quake engine does.`;
+}
