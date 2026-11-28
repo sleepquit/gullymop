@@ -173,3 +173,43 @@ describe("BSP models", () => {
     expect(m.textures[0]).toMatchObject({ name: "box" });
   });
 });
+
+import { parseHlMdl } from "../src";
+
+function tinyHl(): ArrayBuffer {
+  const H = 244, bone = H, bp = bone + 112, model = bp + 76, mesh = model + 112, verts = mesh + 20, info = verts + 36, tris = info + 4, tex = tris + 2 + 24 + 2 + 2, pix = tex + 80, skins = pix + 4 + 768, end = skins + 2;
+  const buf = new ArrayBuffer(end);
+  const v = new DataView(buf);
+  v.setUint32(0, 0x54534449, true);
+  v.setInt32(4, 10, true);
+  v.setInt32(140, 1, true); v.setInt32(144, bone, true);
+  v.setInt32(180, 1, true); v.setInt32(184, tex, true); v.setInt32(188, pix, true);
+  v.setInt32(192, 1, true); v.setInt32(196, 1, true); v.setInt32(200, skins, true);
+  v.setInt32(204, 1, true); v.setInt32(208, bp, true);
+  // Bone: no parent, placed at z = 10.
+  v.setInt32(bone + 32, -1, true);
+  v.setFloat32(bone + 64 + 8, 10, true);
+  // Body part 0 → model.
+  v.setInt32(bp + 64, 1, true); v.setInt32(bp + 72, model, true);
+  v.setInt32(model + 72, 1, true); v.setInt32(model + 76, mesh, true); v.setInt32(model + 80, 3, true); v.setInt32(model + 84, info, true); v.setInt32(model + 88, verts, true);
+  [[0, 0, 0], [16, 0, 0], [0, 16, 0]].forEach((p, i) => p.forEach((x, a) => v.setFloat32(verts + i * 12 + a * 4, x, true)));
+  // Mesh: one strip of three.
+  v.setInt32(mesh, 1, true); v.setInt32(mesh + 4, tris, true); v.setInt32(mesh + 8, 0, true);
+  v.setInt16(tris, 3, true);
+  [[0, 0, 0, 0], [1, 0, 2, 0], [2, 0, 0, 2]].forEach((r, i) => r.forEach((x, k) => v.setInt16(tris + 2 + i * 8 + k * 2, x, true)));
+  v.setInt16(tris + 26, 0, true);
+  "skin.bmp".split("").forEach((c, i) => v.setUint8(tex + i, c.charCodeAt(0)));
+  v.setInt32(tex + 68, 2, true); v.setInt32(tex + 72, 2, true); v.setInt32(tex + 76, pix, true);
+  v.setInt16(skins, 0, true);
+  return buf;
+}
+
+describe("Half-Life models", () => {
+  it("reads a model in its first pose", () => {
+    const m = parseHlMdl(tinyHl())!;
+    expect(m.parts.map((p) => p.skin)).toEqual(["skin.bmp"]);
+    expect(m.bounds).toEqual({ min: [0, 0, 10], max: [16, 16, 10] });
+    expect([...m.parts[0]!.uvs]).toEqual([0, 0, 1, 0, 0, 1]);
+    expect(m.textures[0]).toMatchObject({ width: 2, height: 2 });
+  });
+});

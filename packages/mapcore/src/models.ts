@@ -459,3 +459,138 @@ export function parseBsp(buf: ArrayBuffer): BspModel | null {
   if (parts.length === 0) return null;
   return { parts, bounds: boundsOfParts(parts), version: version as 29 | 30, textures };
 }
+
+// ---- Half-Life models (IDST version 10) ---------------------------------------------------------------
+
+export interface HlModel extends MultiModel {
+  /** Textures in the file: name, size, flags and where the 8-bit pixels start (the palette follows them). */
+  textures: Array<{ name: string; width: number; height: number; flags: number; offset: number }>;
+}
+
+type M34 = number[]; // 3×4, row major
+
+function quatFromAngles(a: Vec3): [number, number, number, number] {
+  const sy = Math.sin(a[2] * 0.5), cy = Math.cos(a[2] * 0.5);
+  const sp = Math.sin(a[1] * 0.5), cp = Math.cos(a[1] * 0.5);
+  const sr = Math.sin(a[0] * 0.5), cr = Math.cos(a[0] * 0.5);
+  return [sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy, cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy];
+}
+
+function matFrom(q: [number, number, number, number], p: Vec3): M34 {
+  const [x, y, z, w] = q;
+  return [
+    1 - 2 * y * y - 2 * z * z, 2 * x * y - 2 * w * z, 2 * x * z + 2 * w * y, p[0],
+    2 * x * y + 2 * w * z, 1 - 2 * x * x - 2 * z * z, 2 * y * z - 2 * w * x, p[1],
+    2 * x * z - 2 * w * y, 2 * y * z + 2 * w * x, 1 - 2 * x * x - 2 * y * y, p[2],
+  ];
+}
+
+function mul34(a: M34, b: M34): M34 {
+  const o: M34 = new Array(12).fill(0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) {
+      o[r * 4 + c] = a[r * 4]! * b[c]! + a[r * 4 + 1]! * b[4 + c]! + a[r * 4 + 2]! * b[8 + c]! + (c === 3 ? a[r * 4 + 3]! : 0);
+    }
+  }
+  return o;
+}
+
+/**
+ * Reads a Half-Life model in its first pose (sequence 0, frame 0), body part
+ * models 0, skin family `skinFamily`. Models whose textures live in a separate
+ * "…T.mdl" file come back without textures.
+ */
+export function parseHlMdl(buf: ArrayBuffer, skinFamily = 0): HlModel | null {
+  if (buf.byteLength < 244) return null;
+  const v = new DataView(buf);
+  if (v.getUint32(0, true) !== 0x54534449 /* IDST */ || v.getInt32(4, true) !== 10) return null;
+  const i32 = (o: number): number => v.getInt32(o, true);
+  const f32 = (o: number): number => v.getFloat32(o, true);
+  const ok = (o: number, n: number): boolean => o >= 0 && o + n <= buf.byteLength;
+  const numBones = i32(140), boneIndex = i32(144);
+  const numSeq = i32(164), seqIndex = i32(168);
+  const numTextures = i32(180), textureIndex = i32(184);
+  const numSkinRef = i32(192), numFamilies = i32(196), skinIndex = i32(200);
+  const numBodyParts = i32(204), bodyPartIndex = i32(208);
+  if (numBones <= 0 || numBones > 256 || !ok(boneIndex, numBones * 112) || numBodyParts <= 0 || numBodyParts > 64 || !ok(bodyPartIndex, numBodyParts * 76)) return null;
+
+  // Bone poses: the defaults, moved by sequence 0's first frame when its animation is in this file.
+  const anim = numSeq > 0 && ok(seqIndex, 176) && i32(seqIndex + 156) === 0 ? i32(seqIndex + 124) : -1;
+  const bones: M34[] = [];
+  for (let b = 0; b < numBones; b++) {
+    const bo = boneIndex + b * 112;
+    const parent = i32(bo + 32);
+    const value = [0, 1, 2, 3, 4, 5].map((k) => f32(bo + 64 + k * 4));
+    const scale = [0, 1, 2, 3, 4, 5].map((k) => f32(bo + 88 + k * 4));
+    if (anim >= 0 && ok(anim + b * 12, 12)) {
+      const ao = anim + b * 12;
+      for (let j = 0; j < 6; j++) {
+        const off = v.getUint16(ao + j * 2, true);
+        if (off === 0 || !ok(ao + off, 4)) continue;
+        // First record: { valid, total } bytes, then the values; frame 0 is the first value.
+        const valid = v.getUint8(ao + off);
+        if (valid > 0) value[j] = value[j]! + v.getInt16(ao + off + 2, true) * scale[j]!;
+      }
+    }
+    const local = matFrom(quatFromAngles([value[3]!, value[4]!, value[5]!]), [value[0]!, value[1]!, value[2]!]);
+    bones.push(parent >= 0 && parent < b ? mul34(bones[parent]!, local) : local);
+  }
+
+  const textures: HlModel["textures"] = [];
+  for (let t = 0; t < numTextures && ok(textureIndex + t * 80, 80); t++) {
+    const to = textureIndex + t * 80;
+    textures.push({ name: cstr(v, to, 64), flags: i32(to + 64), width: i32(to + 68), height: i32(to + 72), offset: i32(to + 76) });
+  }
+  const family = Math.max(0, Math.min(skinFamily, numFamilies - 1));
+  const skinOf = (ref: number): number => (numSkinRef > 0 && ok(skinIndex + (family * numSkinRef + ref) * 2, 2) ? v.getInt16(skinIndex + (family * numSkinRef + ref) * 2, true) : ref);
+
+  const parts = new Map<number, { positions: number[]; uvs: number[] }>();
+  for (let bp = 0; bp < numBodyParts; bp++) {
+    const po = bodyPartIndex + bp * 76;
+    if (i32(po + 64) <= 0) continue;
+    const mo = i32(po + 72);
+    if (!ok(mo, 112)) continue;
+    const numMesh = i32(mo + 72), meshIndex = i32(mo + 76), numVerts = i32(mo + 80), vertInfo = i32(mo + 84), vertIndex = i32(mo + 88);
+    if (numVerts <= 0 || numVerts > 65536 || !ok(vertIndex, numVerts * 12) || !ok(vertInfo, numVerts) || !ok(meshIndex, numMesh * 20)) continue;
+    const world: Vec3[] = [];
+    for (let k = 0; k < numVerts; k++) {
+      const m = bones[Math.min(v.getUint8(vertInfo + k), numBones - 1)]!;
+      const x = f32(vertIndex + k * 12), y = f32(vertIndex + k * 12 + 4), z = f32(vertIndex + k * 12 + 8);
+      world.push([m[0]! * x + m[1]! * y + m[2]! * z + m[3]!, m[4]! * x + m[5]! * y + m[6]! * z + m[7]!, m[8]! * x + m[9]! * y + m[10]! * z + m[11]!]);
+    }
+    for (let me = 0; me < numMesh; me++) {
+      const mso = meshIndex + me * 20;
+      const tex = skinOf(i32(mso + 8));
+      const tw = textures[tex]?.width || 64, th = textures[tex]?.height || 64;
+      let part = parts.get(tex);
+      if (!part) parts.set(tex, (part = { positions: [], uvs: [] }));
+      let o = i32(mso + 4);
+      const put = (rec: number): void => {
+        const vi = v.getInt16(rec, true);
+        const p = world[vi] ?? world[0]!;
+        part!.positions.push(p[0], p[1], p[2]);
+        part!.uvs.push(v.getInt16(rec + 4, true) / tw, v.getInt16(rec + 6, true) / th);
+      };
+      for (let guard = 0; guard < 100000 && ok(o, 2); guard++) {
+        let n = v.getInt16(o, true);
+        o += 2;
+        if (n === 0) break;
+        const fan = n < 0;
+        n = Math.abs(n);
+        if (!ok(o, n * 8)) break;
+        const rec = (k: number): number => o + k * 8;
+        for (let k = 0; k + 2 < n; k++) {
+          if (fan) put(rec(0)), put(rec(k + 1)), put(rec(k + 2));
+          else if (k % 2 === 0) put(rec(k)), put(rec(k + 1)), put(rec(k + 2));
+          else put(rec(k + 1)), put(rec(k)), put(rec(k + 2));
+        }
+        o += n * 8;
+      }
+    }
+  }
+  const out: ModelPart[] = [...parts]
+    .filter(([, p]) => p.positions.length > 0)
+    .map(([tex, p]) => ({ skin: textures[tex]?.name ?? "", positions: new Float32Array(p.positions), uvs: new Float32Array(p.uvs) }));
+  if (out.length === 0) return null;
+  return { parts: out, bounds: boundsOfParts(out), textures };
+}

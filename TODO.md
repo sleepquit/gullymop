@@ -21,12 +21,10 @@ face selection and texture alignment, layers, groups, hide/isolate, select
 touching/inside/tall, replace texture, smart flags and color editors,
 context menu, paste at the mouse, undo restoring the selection, entity
 link lines, selection dimensions in 2D, select by line number, move camera
-to, point and portal files, group bounds, extrude split, sliding faces, Sweep tool, Standard-format texture lock, matching clip planes, UV editor with justify, linked groups, touch gestures, compass, camera bookmarks, soft map bounds, 3D dimensions, move trace line and spikes, texture keys in 2D views, UV rotation handle and origin, a 3D handle for the sweep cap, protected properties and Extract Linked Groups, a group list in the Map tab, Quake `.mdl`, `.md2`, `.md3` and `.bsp` models for point entities (also shown in the entity browser), Quake 3 shader images.
+to, point and portal files, group bounds, extrude split, sliding faces, Sweep tool, Standard-format texture lock, matching clip planes, UV editor with justify, linked groups, touch gestures, compass, camera bookmarks, soft map bounds, 3D dimensions, move trace line and spikes, texture keys in 2D views, UV rotation handle and origin, a 3D handle for the sweep cap, protected properties and Extract Linked Groups, a group list in the Map tab, Quake and Half-Life `.mdl`, `.md2`, `.md3` and `.bsp` models for point entities (also shown in the entity browser), Quake 3 shader images.
 
-Still to do, roughly in order of how much TrenchBroom users will miss them:
-
-- Half-Life `.mdl` point entity models (Quake `.mdl`, `.md2`, `.md3` and
-  Quake/Half-Life `.bsp` are drawn).
+Nothing big is left here; model animation and Half-Life models whose
+textures live in a separate `…T.mdl` file (drawn untextured) are the gaps.
 
 ## Collaboration and history
 

@@ -1,4 +1,4 @@
-import { parseBsp, parseMd2, parseMd3, parseMdl, type ModelRef, type MultiModel, type Vec3 } from "@gullymop/mapcore";
+import { parseBsp, parseHlMdl, parseMd2, parseMd3, parseMdl, type ModelRef, type MultiModel, type Vec3 } from "@gullymop/mapcore";
 import * as THREE from "three";
 import { decodeMiptex, decodePcx, type Rgba } from "./packages";
 import { loadImage } from "./textures";
@@ -24,7 +24,7 @@ function rgbaTexture(img: Rgba): THREE.Texture {
 
 /**
  * Point entity models from the game folder (loose files or inside PAK/PK3
- * archives): Quake .mdl, Quake 2 .md2 (with its PCX skin), Quake 3 .md3
+ * archives): Quake and Half-Life .mdl, Quake 2 .md2 (with its PCX skin), Quake 3 .md3
  * and Quake/Half-Life .bsp
  * (skins through the texture library, so shaders and loose images work).
  * Anything else falls back to the entity's box. Loads in the background and
@@ -87,6 +87,29 @@ export class ModelLibrary {
     const path = this.find(ref.path);
     if (!path) return null;
     const buf = await this.vfs.readBuffer(path);
+    if (kind === "mdl" && new DataView(buf).getUint32(0, true) === 0x54534449 /* IDST: Half-Life */) {
+      const hl = parseHlMdl(buf, ref.skin);
+      if (!hl) return null;
+      const bytes = new Uint8Array(buf);
+      const parts = hl.parts.map((p) => {
+        const t = hl.textures.find((x) => x.name === p.skin);
+        let map: THREE.Texture | null = null;
+        if (t && t.width > 0 && t.height > 0 && t.offset + t.width * t.height + 768 <= bytes.length) {
+          const pal = bytes.subarray(t.offset + t.width * t.height, t.offset + t.width * t.height + 768);
+          const masked = (t.flags & 0x40) !== 0;
+          const pixels = new Uint8ClampedArray(t.width * t.height * 4);
+          for (let i = 0; i < t.width * t.height; i++) {
+            const c = bytes[t.offset + i]!;
+            pixels.set([pal[c * 3]!, pal[c * 3 + 1]!, pal[c * 3 + 2]!, masked && c === 255 ? 0 : 255], i * 4);
+          }
+          map = rgbaTexture({ width: t.width, height: t.height, pixels });
+        }
+        const part = this.part(p.positions, p.uvs, map, false);
+        if (t && (t.flags & 0x40) !== 0) part.material.alphaTest = 0.5;
+        return part;
+      });
+      return { parts, bounds: hl.bounds };
+    }
     if (kind === "mdl") {
       const mdl = parseMdl(buf, ref.skin, ref.frame);
       if (!mdl) return null;
