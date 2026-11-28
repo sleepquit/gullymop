@@ -2,7 +2,10 @@ import { matches, parseChord, type Chord } from "../keymap";
 import { CYCLES, GRID_SIZES, type LayoutCount, type PaneKind } from "../views";
 import * as C from "./controller";
 import * as E from "./edit";
+import * as F from "./faces";
+import * as Sh from "./shape";
 import * as S from "./store";
+import * as T from "./tools";
 
 /**
  * Every command, with TrenchBroom's default shortcut, in one table. The menu
@@ -77,8 +80,21 @@ function toggle(sig: { value: boolean }, key: string): void {
   S.persist(key, sig.value);
 }
 
-const arrow = (key: "up" | "down" | "left" | "right" | "pgup" | "pgdown", duplicate: boolean) => (pane: PaneKind) =>
+/** Arrow and page keys: move textures when faces are selected, else move (or duplicate and move) objects. */
+const arrow = (key: "up" | "down" | "left" | "right" | "pgup" | "pgdown", duplicate: boolean) => (pane: PaneKind) => {
+  if (F.hasFaceSelection()) {
+    const mod = duplicate ? "fine" : "normal";
+    if (key === "pgup" || key === "pgdown") F.rotateFaces(key === "pgdown", mod);
+    else F.nudgeFaces(key, mod);
+    return;
+  }
   E.nudge(E.keyDirection(pane, key), duplicate);
+};
+const coarse = (key: "up" | "down" | "left" | "right" | "pgup" | "pgdown") => () => {
+  if (!F.hasFaceSelection()) return;
+  if (key === "pgup" || key === "pgdown") F.rotateFaces(key === "pgdown", "coarse");
+  else F.nudgeFaces(key, "coarse");
+};
 
 const list: Action[] = [
   // File
@@ -104,8 +120,28 @@ const list: Action[] = [
   { id: "edit.pasteOriginal", label: "Paste at Original Position", keys: ["Ctrl+Alt+V"], run: () => void E.paste(true), enabled: editing },
   { id: "edit.duplicate", label: "Duplicate", keys: ["Ctrl+D"], run: () => E.duplicateSelection(), enabled: () => editing() && hasSelection() },
   { id: "edit.delete", label: "Delete", keys: ["Delete", "Backspace"], run: () => E.deleteSelection(), enabled: () => editing() && hasSelection() },
-  { id: "edit.flipH", label: "Flip Horizontally", keys: ["Ctrl+F"], run: notBuilt("Flipping"), enabled: () => false },
-  { id: "edit.flipV", label: "Flip Vertically", keys: ["Ctrl+Alt+F"], run: notBuilt("Flipping"), enabled: () => false },
+  {
+    id: "edit.flipH",
+    label: "Flip Horizontally",
+    keys: ["Ctrl+F"],
+    run: (pane) => (F.hasFaceSelection() ? F.flipFaces(true) : Sh.flipSelection(pane, false)),
+    enabled: () => editing() && (hasSelection() || F.hasFaceSelection()),
+    hint: "Mirrors along the view's horizontal axis; with faces selected, flips their textures",
+  },
+  {
+    id: "edit.flipV",
+    label: "Flip Vertically",
+    keys: ["Ctrl+Alt+F"],
+    run: (pane) => (F.hasFaceSelection() ? F.flipFaces(false) : Sh.flipSelection(pane, true)),
+    enabled: () => editing() && (hasSelection() || F.hasFaceSelection()),
+  },
+  { id: "csg.merge", label: "Convex Merge", keys: ["Ctrl+J"], run: () => Sh.csgMerge(), enabled: () => editing() && hasSelection() },
+  { id: "csg.subtract", label: "Subtract", keys: ["Ctrl+K"], run: () => Sh.csgSubtract(), enabled: () => editing() && hasSelection(), hint: "Cuts the selected brushes out of every visible brush they touch" },
+  { id: "csg.hollow", label: "Hollow", keys: ["Ctrl+Shift+K"], run: () => Sh.csgHollow(), enabled: () => editing() && hasSelection(), hint: "Walls one grid step thick" },
+  { id: "csg.intersect", label: "Intersect", keys: ["Ctrl+L"], run: () => Sh.csgIntersect(), enabled: () => editing() && hasSelection() },
+  { id: "tex.reset", label: "Reset Texture Alignment", keys: ["Shift+R"], run: () => F.resetFaces(false), enabled: () => editing() && (hasSelection() || F.hasFaceSelection()) },
+  { id: "tex.resetFace", label: "Reset Texture Alignment to Face", keys: ["Alt+Shift+R"], run: () => F.resetFaces(true), enabled: () => editing() && (hasSelection() || F.hasFaceSelection()) },
+  { id: "tex.fit", label: "Fit Texture", run: () => F.fitFaces(), enabled: () => editing() && (hasSelection() || F.hasFaceSelection()) },
   {
     id: "edit.textureLock",
     label: "Texture Lock",
@@ -168,20 +204,22 @@ const list: Action[] = [
   { id: "view.tab.face", label: "Switch to Face Inspector", keys: ["Ctrl+3"], run: () => showTab("face") },
   { id: "view.tab.room", label: "Switch to Room Inspector", keys: ["Ctrl+6"], run: () => showTab("room") },
 
-  // Tools (TrenchBroom's keys; the tools themselves are still to come)
-  { id: "tool.brush", label: "Brush Tool", keys: ["B"], run: notBuilt(NOT_YET["brush"]!), enabled: () => false },
-  { id: "tool.clip", label: "Clip Tool", keys: ["C"], run: notBuilt(NOT_YET["clip"]!), enabled: () => false },
-  { id: "tool.vertex", label: "Vertex Tool", keys: ["V"], run: notBuilt(NOT_YET["vertex"]!), enabled: () => false },
-  { id: "tool.edge", label: "Edge Tool", keys: ["E"], run: notBuilt(NOT_YET["edge"]!), enabled: () => false },
-  { id: "tool.face", label: "Face Tool", keys: ["F"], run: notBuilt(NOT_YET["face"]!), enabled: () => false },
-  { id: "tool.rotate", label: "Rotate Tool", keys: ["R"], run: notBuilt(NOT_YET["rotate"]!), enabled: () => false },
-  { id: "tool.scale", label: "Scale Tool", keys: ["T"], run: notBuilt(NOT_YET["scale"]!), enabled: () => false },
-  { id: "tool.shear", label: "Shear Tool", keys: ["G"], run: notBuilt(NOT_YET["shear"]!), enabled: () => false },
+  // Tools (TrenchBroom's keys)
+  { id: "tool.brush", label: "Brush Tool", keys: ["B"], run: () => T.toggleTool("brush"), enabled: editing, checked: () => S.tool.value === "brush", hint: "Click to place points, Enter builds their convex hull" },
+  { id: "tool.clip", label: "Clip Tool", keys: ["C"], run: () => T.toggleTool("clip"), enabled: editing, checked: () => S.tool.value === "clip", hint: "Two points in a 2D view or three on faces in 3D; Enter clips, Ctrl+Enter switches the side kept" },
+  { id: "tool.vertex", label: "Vertex Tool", keys: ["V"], run: () => T.toggleTool("vertex"), enabled: editing, checked: () => S.tool.value === "vertex" },
+  { id: "tool.edge", label: "Edge Tool", keys: ["E"], run: () => T.toggleTool("edge"), enabled: editing, checked: () => S.tool.value === "edge" },
+  { id: "tool.face", label: "Face Tool", keys: ["F"], run: () => T.toggleTool("face"), enabled: editing, checked: () => S.tool.value === "face" },
+  { id: "tool.rotate", label: "Rotate Tool", keys: ["R"], run: () => T.toggleTool("rotate"), enabled: editing, checked: () => S.tool.value === "rotate", hint: "Drag in a 2D view to turn about the center; drag the center to move it" },
+  { id: "tool.scale", label: "Scale Tool", keys: ["T"], run: () => T.toggleTool("scale"), enabled: editing, checked: () => S.tool.value === "scale", hint: "Drag the box handles in a 2D view" },
+  { id: "tool.shear", label: "Shear Tool", keys: ["G"], run: () => T.toggleTool("shear"), enabled: editing, checked: () => S.tool.value === "shear", hint: "Drag the middle of a box edge in a 2D view" },
   { id: "tool.sweep", label: "Sweep Tool", keys: ["Y"], run: notBuilt(NOT_YET["sweep"]!), enabled: () => false },
-  { id: "tool.deactivate", label: "Deactivate Current Tool", keys: ["Shift+Esc"], run: () => ui.cancelDrag() },
+  { id: "tool.deactivate", label: "Deactivate Current Tool", keys: ["Shift+Esc"], run: () => T.setTool(null), enabled: () => S.tool.value !== null },
+  { id: "tool.perform", label: "Perform Clip / Create Brush", keys: ["Return"], run: () => void T.toolKey("enter"), enabled: () => S.tool.value === "clip" || S.tool.value === "brush" },
+  { id: "tool.clipSide", label: "Toggle Clip Side", keys: ["Ctrl+Return"], run: () => void T.toolKey("toggle"), enabled: () => S.tool.value === "clip" },
 
   // Map view controls (keyboard only, as in TrenchBroom's preferences)
-  { id: "map.cancel", label: "Cancel", keys: ["Esc"], run: () => ui.cancelDrag() || E.deselectAll() },
+  { id: "map.cancel", label: "Cancel", keys: ["Esc"], run: () => ui.cancelDrag() || T.toolKey("cancel") || E.deselectAll() },
   { id: "map.moveUp", label: "Move Objects Up / Forward", keys: ["Up"], run: arrow("up", false) },
   { id: "map.moveDown", label: "Move Objects Down / Backward", keys: ["Down"], run: arrow("down", false) },
   { id: "map.moveLeft", label: "Move Objects Left", keys: ["Left"], run: arrow("left", false) },
@@ -194,7 +232,18 @@ const list: Action[] = [
   { id: "map.dupRight", label: "Duplicate and Move Right", keys: ["Ctrl+Right"], run: arrow("right", true) },
   { id: "map.dupBack", label: "Duplicate and Move Backward / Up", keys: ["Ctrl+PgUp"], run: arrow("pgup", true) },
   { id: "map.dupFwd", label: "Duplicate and Move Forward / Down", keys: ["Ctrl+PgDown"], run: arrow("pgdown", true) },
-  { id: "map.rotate", label: "Rotate Objects 90°", keys: ["Alt+Up", "Alt+Down", "Alt+Left", "Alt+Right", "Alt+PgUp", "Alt+PgDown"], run: notBuilt("Rotating by 90°") },
+  { id: "map.texUp", label: "Move Textures Up (Coarse)", keys: ["Shift+Up"], run: coarse("up") },
+  { id: "map.texDown", label: "Move Textures Down (Coarse)", keys: ["Shift+Down"], run: coarse("down") },
+  { id: "map.texLeft", label: "Move Textures Left (Coarse)", keys: ["Shift+Left"], run: coarse("left") },
+  { id: "map.texRight", label: "Move Textures Right (Coarse)", keys: ["Shift+Right"], run: coarse("right") },
+  { id: "map.texCCW", label: "Rotate Textures Counter-clockwise (Coarse)", keys: ["Shift+PgUp"], run: coarse("pgup") },
+  { id: "map.texCW", label: "Rotate Textures Clockwise (Coarse)", keys: ["Shift+PgDown"], run: coarse("pgdown") },
+  { id: "map.rollCW", label: "Roll Objects Clockwise", keys: ["Alt+Up"], run: (p) => Sh.rotate90(p, "roll", true), enabled: () => editing() && hasSelection() },
+  { id: "map.rollCCW", label: "Roll Objects Counter-clockwise", keys: ["Alt+Down"], run: (p) => Sh.rotate90(p, "roll", false), enabled: () => editing() && hasSelection() },
+  { id: "map.yawCW", label: "Yaw Objects Clockwise", keys: ["Alt+Left"], run: (p) => Sh.rotate90(p, "yaw", true), enabled: () => editing() && hasSelection() },
+  { id: "map.yawCCW", label: "Yaw Objects Counter-clockwise", keys: ["Alt+Right"], run: (p) => Sh.rotate90(p, "yaw", false), enabled: () => editing() && hasSelection() },
+  { id: "map.pitchCW", label: "Pitch Objects Clockwise", keys: ["Alt+PgUp"], run: (p) => Sh.rotate90(p, "pitch", true), enabled: () => editing() && hasSelection() },
+  { id: "map.pitchCCW", label: "Pitch Objects Counter-clockwise", keys: ["Alt+PgDown"], run: (p) => Sh.rotate90(p, "pitch", false), enabled: () => editing() && hasSelection() },
 
   // Room
   { id: "room.copyLink", label: "Copy Room Link", run: () => void C.copyRoomLink(), enabled: inRoom },
@@ -267,6 +316,8 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
       "-",
       "edit.flipH",
       "edit.flipV",
+      { title: "CSG", items: ["csg.merge", "csg.subtract", "csg.hollow", "csg.intersect"] },
+      { title: "Texture", items: ["tex.reset", "tex.resetFace", "tex.fit"] },
       "-",
       "edit.textureLock",
     ],
@@ -311,6 +362,8 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
       "tool.shear",
       "tool.sweep",
       "-",
+      "tool.perform",
+      "tool.clipSide",
       "tool.deactivate",
     ],
   },

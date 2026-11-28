@@ -57,6 +57,28 @@ export const userName = signal<string>(stored<string>("name", ""));
 export const currentDoc = signal<MapDoc | undefined>(undefined);
 export const built = signal<BuiltScene | undefined>(undefined);
 export const selection = signal<Selection>(emptySelection());
+/**
+ * Selected brush faces, as "brushId/faceId". TrenchBroom selects either
+ * objects or faces, never both: setting one clears the other.
+ */
+export const faceSelection = signal<Set<string>>(new Set());
+
+/** The modal tool, as in TrenchBroom's toolbar (null: select, move, draw and extrude). */
+export type Tool = "brush" | "clip" | "vertex" | "edge" | "face" | "rotate" | "scale" | "shear";
+export const tool = signal<Tool | null>(null);
+/** Clip tool: placed points and which side to keep. */
+export const clipPoints = signal<Array<[number, number, number]>>([]);
+export const clipSide = signal<"front" | "back" | "both">("front");
+/** Clip tool: in 2D views the clip plane is perpendicular to the view the points were placed in. */
+export const clipView = signal<PaneKind | null>(null);
+/** Vertex, edge and face tools: selected handles (positions as "x,y,z"). */
+export const handleSelection = signal<Set<string>>(new Set());
+/** Brush tool: points placed so far. */
+export const brushPoints = signal<Array<[number, number, number]>>([]);
+/** Rotate and scale tools: the center they work about (null: center of the selection). */
+export const toolCenter = signal<[number, number, number] | null>(null);
+export const rotateAngle = signal<number>(15);
+export const rotateAxis = signal<0 | 1 | 2>(2);
 /** Bounds of the most recent selection; new brushes drawn in 2D take their depth from it. */
 export const lastSelectionBounds = signal<Bounds | null>(null);
 export const hiddenLayers = signal<Set<string>>(new Set());

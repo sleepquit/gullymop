@@ -349,7 +349,11 @@ export function selectionBounds(sel: Selection = S.selection.value): Bounds | nu
   return unionBounds(list);
 }
 
+/** Other modules (faces, tools) redraw their overlays when the map or selection changes. */
+export const highlightHooks: Array<() => void> = [];
+
 export function setSelection(next: Selection): void {
+  if (S.faceSelection.value.size > 0 && next.brushes.size + next.entities.size > 0) S.faceSelection.value = new Set();
   S.selection.value = next;
   const b = selectionBounds(next);
   if (b) S.lastSelectionBounds.value = b;
@@ -361,6 +365,7 @@ export function updateHighlights(): void {
   const doc = S.currentDoc.value;
   if (!doc) return;
   viewer.setHighlight("self", outlineFor(doc, S.selection.value, S.entityDefs.value), SELECTION_COLOR, "self");
+  for (const hook of highlightHooks) hook();
   updatePeers();
 }
 

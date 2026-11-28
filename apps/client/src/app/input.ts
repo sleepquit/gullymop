@@ -1,11 +1,14 @@
+import { facePolygons, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
 import { emptySelection, isContainerEntity, selectionTarget, type Selection } from "../selection";
 import type { PickHit, PaneRect } from "../viewer";
-import { VIEW_AXES, boxFromDrag, projectedArea, restrictToDominantAxis, snap, type View2D } from "../views";
-import type { Bounds, Vec3 } from "@gullymop/mapcore";
+import { VIEW_AXES, boxFromDrag, projectedArea, restrictToDominantAxis, snap, type PaneKind, type View2D } from "../views";
 import { ui } from "./actions";
 import { setSelection, viewer } from "./controller";
 import * as E from "./edit";
+import * as F from "./faces";
+import * as Sh from "./shape";
 import * as S from "./store";
+import * as T from "./tools";
 
 /**
  * Mouse handling in the map views, following TrenchBroom:
@@ -18,17 +21,20 @@ import * as S from "./store";
  * deselects), left drag on a selected object moves it (Alt: vertically in
  * 3D; Shift: along one axis; Ctrl: duplicate first), left drag in empty space
  * with nothing selected draws a new brush, Ctrl + left drag paint-selects.
- * Ctrl + Alt + wheel changes the grid size.
+ * Shift + click selects faces; Shift + drag on a face of a selected brush
+ * extrudes it; Alt + click copies the selected face's texture to another.
+ * Ctrl + Alt + wheel changes the grid size. Active tools (tools.ts) get the
+ * left button first.
  */
 
 type Drag =
-  | { kind: "look"; pane: "3d" }
+  | { kind: "look" }
   | { kind: "orbit"; pivot: Vec3 }
   | { kind: "pan3d"; distance: number; height: number }
   | { kind: "pan2d"; pane: View2D }
   | {
       kind: "move";
-      pane: PaneRect["kind"];
+      pane: PaneKind;
       plane: { normal: Vec3; point: Vec3 };
       start: Vec3;
       applied: Vec3;
@@ -36,12 +42,24 @@ type Drag =
       duplicate: boolean;
       started: boolean;
     }
-  | { kind: "draw"; pane: PaneRect["kind"]; start: Vec3; plane: { normal: Vec3; point: Vec3 }; bounds: Bounds | null }
-  | { kind: "paint" };
+  | { kind: "draw"; pane: PaneKind; start: Vec3; plane: { normal: Vec3; point: Vec3 }; bounds: Bounds | null }
+  | { kind: "paint" }
+  | { kind: "extrude"; pane: PaneKind; original: Brush; faceId: string; normal: Vec3; origin: Vec3; applied: number; started: boolean }
+  | { kind: "tool"; drag: T.ToolDrag };
 
 const DRAG_THRESHOLD = 4;
 
-let press: { x: number; y: number; button: number; ctrl: boolean; alt: boolean; shift: boolean; pane: PaneRect; hit: PickHit | null } | null = null;
+interface Press {
+  x: number;
+  y: number;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  pane: PaneRect;
+  hit: PickHit | null;
+}
+
+let press: Press | null = null;
 let drag: Drag | null = null;
 let last = { x: 0, y: 0 };
 let rightHeld = false;
@@ -87,12 +105,93 @@ function toggleInSelection(base: Selection, hit: PickHit, forceAdd = false): Sel
   return next;
 }
 
+// ---- extrusion --------------------------------------------------------------------------
+
+interface ExtrudeTarget {
+  brush: Brush;
+  faceId: string;
+  normal: Vec3;
+  origin: Vec3;
+  polygon: Vec3[];
+}
+
+/** The face Shift + drag would extrude: the face under the cursor in 3D, the nearest edge-on face in 2D. */
+function extrudeTarget(pane: PaneRect, x: number, y: number): ExtrudeTarget | null {
+  const selected = Sh.selectedBrushes();
+  if (selected.length === 0) return null;
+  if (pane.kind === "3d") {
+    const hit = viewer.pickAll("3d", x, y).find((h) => h.brushId && selected.some((s) => s.brush.id === h.brushId));
+    if (!hit?.faceId) return null;
+    const brush = selected.find((s) => s.brush.id === hit.brushId)!.brush;
+    const fp = facePolygons(brush).find((f) => f.face.id === hit.faceId);
+    return fp ? { brush, faceId: fp.face.id, normal: fp.plane.normal, origin: hit.point, polygon: fp.vertices } : null;
+  }
+  const a = VIEW_AXES[pane.kind];
+  const cursor = viewer.worldAt2D(pane.kind, x, y);
+  if (!cursor) return null;
+  let best: ExtrudeTarget | null = null;
+  let bestD = 10 / viewer.zoom2d;
+  for (const { brush } of selected) {
+    for (const fp of facePolygons(brush)) {
+      if (Math.abs(fp.plane.normal[a.normal]) > 1e-3) continue; // only faces seen edge-on
+      // Distance from the cursor to the face's edge as drawn in this view.
+      const d = Math.abs(fp.plane.normal[a.right] * cursor[a.right] + fp.plane.normal[a.up] * cursor[a.up] - fp.plane.dist);
+      const xs = fp.vertices.map((v) => v[a.right]);
+      const ys = fp.vertices.map((v) => v[a.up]);
+      const inside = cursor[a.right] >= Math.min(...xs) - bestD && cursor[a.right] <= Math.max(...xs) + bestD && cursor[a.up] >= Math.min(...ys) - bestD && cursor[a.up] <= Math.max(...ys) + bestD;
+      if (inside && d < bestD) {
+        bestD = d;
+        best = { brush, faceId: fp.face.id, normal: fp.plane.normal, origin: cursor, polygon: fp.vertices };
+      }
+    }
+  }
+  return best;
+}
+
+let hoverKey = "";
+function showExtrudeHover(t: ExtrudeTarget | null): void {
+  const k = t ? `${t.brush.id}/${t.faceId}` : "";
+  if (k === hoverKey) return;
+  hoverKey = k;
+  viewer.setFaceOverlay("extrude-hover", t ? [t.polygon] : [], 0xffd23f, 0.18);
+}
+
+/** Distance along the face normal the mouse has dragged it. */
+function extrudeDistance(d: Extract<Drag, { kind: "extrude" }>, x: number, y: number): number | null {
+  if (d.pane === "3d") {
+    const ray = viewer.ray("3d", x, y);
+    if (!ray) return null;
+    const n = d.normal;
+    const r = ray.dir;
+    const w: Vec3 = [d.origin[0] - ray.origin[0], d.origin[1] - ray.origin[1], d.origin[2] - ray.origin[2]];
+    const b = n[0] * r[0] + n[1] * r[1] + n[2] * r[2];
+    const dn = n[0] * w[0] + n[1] * w[1] + n[2] * w[2];
+    const er = r[0] * w[0] + r[1] * w[1] + r[2] * w[2];
+    const denom = 1 - b * b;
+    if (Math.abs(denom) < 1e-4) return null;
+    return (b * er - dn) / denom;
+  }
+  const p = viewer.worldAt2D(d.pane as View2D, x, y);
+  if (!p) return null;
+  return (p[0] - d.origin[0]) * d.normal[0] + (p[1] - d.origin[1]) * d.normal[1] + (p[2] - d.origin[2]) * d.normal[2];
+}
+
+// ---- left drags -------------------------------------------------------------------------
+
 /** Starts a left-button drag once the mouse has moved far enough. */
 function beginLeftDrag(e: PointerEvent): Drag | null {
   if (!press) return null;
   const { pane, hit } = press;
   const doc = S.currentDoc.value;
   if (!doc) return null;
+
+  if (press.shift && S.canEdit.value) {
+    const target = extrudeTarget(pane, press.x, press.y);
+    if (target) {
+      return { kind: "extrude", pane: pane.kind, original: target.brush, faceId: target.faceId, normal: target.normal, origin: target.origin, applied: 0, started: false };
+    }
+    return null;
+  }
 
   if (press.ctrl && !isSelected(hit)) return { kind: "paint" };
 
@@ -134,6 +233,13 @@ function beginLeftDrag(e: PointerEvent): Drag | null {
   return { kind: "draw", pane: pane.kind, start, plane: { normal: [0, 0, 1], point: start }, bounds: null };
 }
 
+function startUndoGroup(): void {
+  const session = S.session.value;
+  if (!session) return;
+  session.undo.stopCapturing();
+  session.undo.captureTimeout = 3_600_000;
+}
+
 function updateMove(d: Extract<Drag, { kind: "move" }>, e: PointerEvent): void {
   const session = S.session.value;
   const doc = S.currentDoc.value;
@@ -156,18 +262,14 @@ function updateMove(d: Extract<Drag, { kind: "move" }>, e: PointerEvent): void {
   const g = E.step();
   let raw: Vec3 = [p[0] - d.start[0], p[1] - d.start[1], p[2] - d.start[2]];
   if (d.pane === "3d") raw = d.vertical ? [0, 0, raw[2]] : [raw[0], raw[1], 0];
-  else {
-    const a = VIEW_AXES[d.pane as View2D];
-    raw[a.normal] = 0;
-  }
+  else raw[VIEW_AXES[d.pane as View2D].normal] = 0;
   if (e.shiftKey) raw = restrictToDominantAxis(raw);
   const target: Vec3 = [snap(raw[0], g), snap(raw[1], g), snap(raw[2], g)];
   const delta: Vec3 = [target[0] - d.applied[0], target[1] - d.applied[1], target[2] - d.applied[2]];
   if (delta[0] === 0 && delta[1] === 0 && delta[2] === 0) return;
   if (!d.started) {
     // The whole drag becomes one undo step.
-    session.undo.stopCapturing();
-    session.undo.captureTimeout = 3_600_000;
+    startUndoGroup();
     if (d.duplicate) E.duplicateForDrag();
     d.started = true;
   }
@@ -177,15 +279,12 @@ function updateMove(d: Extract<Drag, { kind: "move" }>, e: PointerEvent): void {
 
 function updateDraw(d: Extract<Drag, { kind: "draw" }>, e: PointerEvent): void {
   const g = E.step();
-  let p: Vec3 | null;
-  if (d.pane === "3d") p = viewer.pointOnPlane("3d", e.clientX, e.clientY, d.plane.normal, d.plane.point);
-  else p = viewer.worldAt2D(d.pane as View2D, e.clientX, e.clientY);
+  const p = d.pane === "3d" ? viewer.pointOnPlane("3d", e.clientX, e.clientY, d.plane.normal, d.plane.point) : viewer.worldAt2D(d.pane as View2D, e.clientX, e.clientY);
   if (!p) return;
   const a = [snap(d.start[0], g), snap(d.start[1], g), snap(d.start[2], g)] as Vec3;
   let b = [snap(p[0], g), snap(p[1], g), snap(p[2], g)] as Vec3;
   if (d.pane === "3d") {
     if (e.shiftKey) {
-      // Square footprint.
       const side = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
       b = [a[0] + Math.sign(b[0] - a[0] || 1) * side, a[1] + Math.sign(b[1] - a[1] || 1) * side, b[2]];
     }
@@ -197,12 +296,28 @@ function updateDraw(d: Extract<Drag, { kind: "draw" }>, e: PointerEvent): void {
   viewer.setPreviewBox(d.bounds);
 }
 
+function updateExtrude(d: Extract<Drag, { kind: "extrude" }>, e: PointerEvent): void {
+  const raw = extrudeDistance(d, e.clientX, e.clientY);
+  if (raw === null) return;
+  const dist = snap(raw, E.step());
+  if (dist === d.applied) return;
+  if (!d.started) {
+    startUndoGroup();
+    d.started = true;
+  }
+  if (Sh.extrude(d.original, d.faceId, dist)) d.applied = dist;
+}
+
 function endDrag(commit: boolean): void {
   const d = drag;
   drag = null;
   viewer.setPreviewBox(null);
   if (!d) return;
-  if (d.kind === "move" && d.started) {
+  if (d.kind === "tool") {
+    T.toolPointerUp(d.drag, !commit);
+    return;
+  }
+  if ((d.kind === "move" || d.kind === "extrude") && d.started) {
     const session = S.session.value;
     if (session) {
       if (!commit) session.undo.undo();
@@ -213,13 +328,15 @@ function endDrag(commit: boolean): void {
   if (d.kind === "draw" && commit && d.bounds) E.createBrush(d.bounds);
 }
 
-/** Esc during a drag cancels it, undoing any move (TrenchBroom). */
+/** Esc during a drag cancels it, undoing any change (TrenchBroom). */
 ui.cancelDrag = (): boolean => {
   if (!drag || drag.kind === "look" || drag.kind === "orbit" || drag.kind === "pan2d" || drag.kind === "pan3d") return false;
   endDrag(false);
   press = null;
   return true;
 };
+
+// ---- events ---------------------------------------------------------------------------------
 
 function onPointerDown(e: PointerEvent): void {
   const pane = viewer.paneAt(e.clientX, e.clientY);
@@ -240,7 +357,7 @@ function onPointerDown(e: PointerEvent): void {
       return;
     }
     if (e.button === 2) {
-      drag = { kind: "look", pane: "3d" };
+      drag = { kind: "look" };
       return;
     }
     if (e.button === 1) {
@@ -255,10 +372,23 @@ function onPointerDown(e: PointerEvent): void {
     return;
   }
   if (e.button !== 0) return;
+
+  if (S.tool.value && S.currentDoc.value) {
+    const r = T.toolPointerDown(pane, e);
+    if (r === "handled") {
+      press = null;
+      return;
+    }
+    if (r) {
+      drag = { kind: "tool", drag: r };
+      press = null;
+      return;
+    }
+  }
+
   press = {
     x: e.clientX,
     y: e.clientY,
-    button: 0,
     ctrl: ctrlOf(e),
     alt: e.altKey,
     shift: e.shiftKey,
@@ -278,9 +408,15 @@ function onPointerMove(e: PointerEvent): void {
   const dy = e.clientY - last.y;
   last = { x: e.clientX, y: e.clientY };
 
+  if (!drag && !press) {
+    // Shift shows which face Shift + drag would extrude.
+    showExtrudeHover(e.shiftKey && pane && !S.tool.value && S.canEdit.value ? extrudeTarget(pane, e.clientX, e.clientY) : null);
+  }
+
   if (press && !drag && Math.hypot(e.clientX - press.x, e.clientY - press.y) > DRAG_THRESHOLD) {
     drag = beginLeftDrag(e);
     if (!drag) press = null;
+    else showExtrudeHover(null);
   }
   if (!drag) return;
   switch (drag.kind) {
@@ -302,6 +438,12 @@ function onPointerMove(e: PointerEvent): void {
     case "draw":
       updateDraw(drag, e);
       break;
+    case "extrude":
+      updateExtrude(drag, e);
+      break;
+    case "tool":
+      T.toolPointerMove(drag.drag, e);
+      break;
     case "paint": {
       if (!pane) break;
       const hit = pickFor(pane, e.clientX, e.clientY);
@@ -311,12 +453,32 @@ function onPointerMove(e: PointerEvent): void {
   }
 }
 
+function clickFace(p: Press, double: boolean): void {
+  const hit = p.hit;
+  if (!hit?.brushId || !hit.faceId) {
+    if (!p.ctrl) F.setFaceSelection(new Set());
+    return;
+  }
+  const next = p.ctrl ? new Set(S.faceSelection.value) : new Set<string>();
+  if (double) {
+    // Shift + double click: every face of the brush.
+    const doc = S.currentDoc.value!;
+    const brush = doc.entities.flatMap((x) => x.primitives).find((x) => x.id === hit.brushId);
+    if (brush?.kind === "brush") for (const f of brush.faces) next.add(F.faceKey(brush.id, f.id));
+  } else {
+    const k = F.faceKey(hit.brushId, hit.faceId);
+    if (next.has(k)) next.delete(k);
+    else next.add(k);
+  }
+  F.setFaceSelection(next);
+}
+
 function onPointerUp(e: PointerEvent): void {
   if (e.button === 2) rightHeld = false;
   const el = e.currentTarget as HTMLElement;
   if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
   if (drag) {
-    const wasLeft = drag.kind === "move" || drag.kind === "draw" || drag.kind === "paint";
+    const wasLeft = drag.kind === "move" || drag.kind === "draw" || drag.kind === "paint" || drag.kind === "extrude" || drag.kind === "tool";
     endDrag(true);
     if (wasLeft) press = null;
     return;
@@ -324,14 +486,24 @@ function onPointerUp(e: PointerEvent): void {
   const p = press;
   press = null;
   if (!p || e.button !== 0 || !S.currentDoc.value) return;
-  // A click: select, as in TrenchBroom.
   const doc = S.currentDoc.value;
   const hit = p.hit;
   const now = performance.now();
   const double = now - lastClick.at < 350 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 6;
   lastClick = { at: now, x: e.clientX, y: e.clientY };
+
+  // Shift + click selects faces (3D, as in TrenchBroom).
+  if (p.shift && p.pane.kind === "3d") {
+    clickFace(p, double);
+    return;
+  }
+  // Alt + click copies the selected face's texture onto the clicked face (Alt + Ctrl: texture only).
+  if (p.alt && hit?.brushId && hit.faceId && S.faceSelection.value.size > 0) {
+    F.transferTo(hit.brushId, hit.faceId, p.ctrl);
+    return;
+  }
   if (!hit) {
-    if (!p.ctrl) setSelection(emptySelection());
+    if (!p.ctrl) E.deselectAll();
     return;
   }
   if (double && hit.brushId && !isContainerEntity(doc, hit.entityId)) {
@@ -370,6 +542,10 @@ function onWheel(e: WheelEvent): void {
   viewer.zoom2DAt(pane.kind, e.clientX, e.clientY, Math.pow(1.2, steps));
 }
 
+function onKeyUp(e: KeyboardEvent): void {
+  if (e.key === "Shift") showExtrudeHover(null);
+}
+
 /** Wires the mouse to the element that covers the map views. */
 export function installMapInput(surface: HTMLElement): () => void {
   const prevent = (e: Event): void => e.preventDefault();
@@ -380,6 +556,7 @@ export function installMapInput(surface: HTMLElement): () => void {
   surface.addEventListener("wheel", onWheel, { passive: false });
   surface.addEventListener("contextmenu", prevent);
   surface.addEventListener("auxclick", prevent);
+  window.addEventListener("keyup", onKeyUp);
   return () => {
     surface.removeEventListener("pointerdown", onPointerDown);
     surface.removeEventListener("pointermove", onPointerMove);
@@ -387,5 +564,6 @@ export function installMapInput(surface: HTMLElement): () => void {
     surface.removeEventListener("wheel", onWheel);
     surface.removeEventListener("contextmenu", prevent);
     surface.removeEventListener("auxclick", prevent);
+    window.removeEventListener("keyup", onKeyUp);
   };
 }

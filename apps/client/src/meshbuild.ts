@@ -27,6 +27,7 @@ const DRAW_LIMIT = 1e5;
 export interface OwnerRef {
   entityId: string;
   brushId: string;
+  faceId: string;
 }
 
 export interface TextureBatch {
@@ -174,7 +175,6 @@ export function buildScene(input: BuildInput): BuiltScene {
       stats.brushes++;
       stats.faces += prim.faces.length;
       const geometry = computeBrushGeometry(prim);
-      const owner: OwnerRef = { entityId: entity.id, brushId: prim.id };
 
       geometry.faces.forEach((fg, faceIndex) => {
         const face = prim.faces[faceIndex]!;
@@ -185,6 +185,7 @@ export function buildScene(input: BuildInput): BuiltScene {
         }
         const size = sizeOf(face.texture);
         const a = batchFor(layerId, face.texture);
+        const owner: OwnerRef = { entityId: entity.id, brushId: prim.id, faceId: face.id };
         const uv = fg.vertices.map((v) => {
           const [s, t] = faceTexCoords(face, plane.normal, v, size);
           // Map `t` grows downward; with flipped image uploads that is -v.

@@ -5,6 +5,7 @@ import { openContextMenu } from "./ContextMenu";
 import { addEntries, backToLobby, uploadTextures } from "../app/controller";
 import * as S from "../app/store";
 import { entriesFromFileList } from "../vfs";
+import { InfoBar } from "./InfoBar";
 import { InfoPanel } from "./InfoPanel";
 import { EntityTab } from "./inspector/EntityTab";
 import { FaceTab } from "./inspector/FaceTab";
@@ -78,7 +79,8 @@ export function Editor(): JSX.Element {
       <div class="workspace" style={{ gridTemplateColumns: columns }}>
         {hasLeft ? <Dock side="left" /> : null}
         {hasLeft ? <Splitter direction="v" onDrag={dragLeft} label="Resize left dock" /> : null}
-        <div class="viewcol" style={{ gridTemplateRows: showInfo ? `minmax(0, 1fr) 6px ${infoHeight}px` : "minmax(0, 1fr)" }}>
+        <div class="viewcol" style={{ gridTemplateRows: showInfo ? `auto minmax(0, 1fr) 6px ${infoHeight}px` : "auto minmax(0, 1fr)" }}>
+          <InfoBar />
           <ViewArea />
           {showInfo ? <Splitter direction="h" onDrag={dragInfo} label="Resize info panel" /> : null}
           {showInfo ? <InfoPanel /> : null}

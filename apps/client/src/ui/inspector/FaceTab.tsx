@@ -1,7 +1,9 @@
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { textures } from "../../app/controller";
-import { applyTexture, newBrushTexture } from "../../app/edit";
+import { applyTexture, newBrushTexture, step } from "../../app/edit";
+import * as F from "../../app/faces";
+import { common, faceAttributes, type FaceAttributes } from "@gullymop/mapcore";
 import * as S from "../../app/store";
 import { collectTextureNames } from "../../meshbuild";
 import { SectionTitle } from "../widgets";
@@ -39,7 +41,7 @@ function TextureCell(props: { name: string; current: boolean; onPick: () => void
     <button
       type="button"
       class={`cell${props.current ? " current" : ""}`}
-      title={`${props.name} — click to make current, double click to apply to the selection`}
+      title={`${props.name} — click to apply to the selection and make it current`}
       onClick={props.onPick}
       onDblClick={props.onApply}
     >
@@ -49,7 +51,111 @@ function TextureCell(props: { name: string; current: boolean; onPick: () => void
   );
 }
 
-/** TrenchBroom's face inspector; for now the texture browser and the current material. */
+const DELTAS: Record<keyof FaceAttributes, (mod: "normal" | "coarse" | "fine") => number> = {
+  offsetX: (m) => (m === "fine" ? 1 : m === "coarse" ? 2 * step() : step()),
+  offsetY: (m) => (m === "fine" ? 1 : m === "coarse" ? 2 * step() : step()),
+  scaleX: (m) => (m === "fine" ? 0.01 : m === "coarse" ? 0.25 : 0.1),
+  scaleY: (m) => (m === "fine" ? 0.01 : m === "coarse" ? 0.25 : 0.1),
+  rotation: (m) => (m === "fine" ? 1 : m === "coarse" ? 90 : 15),
+};
+
+const fmt = (v: number | null): string => (v === null ? "" : String(Math.round(v * 10000) / 10000));
+
+/** One numeric attribute with TrenchBroom's spin deltas (Shift: coarse, Ctrl: fine). Shows "multi" when faces differ. */
+function AttrField(props: { label: string; field: keyof FaceAttributes; value: number | null; disabled: boolean }): JSX.Element {
+  const [text, setText] = useState(fmt(props.value));
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setText(fmt(props.value));
+  }, [props.value]);
+  const mod = (e: MouseEvent | KeyboardEvent): "normal" | "coarse" | "fine" => (e.ctrlKey || e.metaKey ? "fine" : e.shiftKey ? "coarse" : "normal");
+  const commit = (): void => {
+    const v = Number(text);
+    if (text.trim() !== "" && Number.isFinite(v) && v !== props.value) F.setAttributes({ [props.field]: v });
+  };
+  return (
+    <>
+      <label for={`attr-${props.field}`}>{props.label}</label>
+      <input
+        id={`attr-${props.field}`}
+        class="field"
+        value={text}
+        placeholder={props.value === null ? "multi" : ""}
+        disabled={props.disabled}
+        onFocus={() => (focused.current = true)}
+        onInput={(e) => setText((e.currentTarget as HTMLInputElement).value)}
+        onBlur={() => {
+          focused.current = false;
+          commit();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            F.addToAttribute(props.field, (e.key === "ArrowUp" ? 1 : -1) * DELTAS[props.field](mod(e)));
+          }
+        }}
+      />
+      <span class="spin">
+        <button type="button" class="btn" aria-label={`Increase ${props.label}`} disabled={props.disabled} onClick={(e) => F.addToAttribute(props.field, DELTAS[props.field](mod(e)))}>
+          ▲
+        </button>
+        <button type="button" class="btn" aria-label={`Decrease ${props.label}`} disabled={props.disabled} onClick={(e) => F.addToAttribute(props.field, -DELTAS[props.field](mod(e)))}>
+          ▼
+        </button>
+      </span>
+    </>
+  );
+}
+
+function AttributeEditor(): JSX.Element | null {
+  void S.docTick.value;
+  void S.faceSelection.value;
+  void S.selection.value;
+  const targets = F.targetFaces();
+  if (targets.length === 0) return null;
+  const attrs = targets.map((t) => faceAttributes(t.face));
+  const pick = (k: keyof FaceAttributes): number | null => common(attrs.map((a) => a[k]));
+  const texture = common(targets.map((t) => t.face.texture));
+  const locked = !S.canEdit.value;
+  return (
+    <>
+      <SectionTitle count={targets.length}>{S.faceSelection.value.size > 0 ? "Selected faces" : "Faces of the selection"}</SectionTitle>
+      <div class="row">
+        <span class="grow mono" style={{ fontWeight: 600 }}>
+          {texture ?? "multi"}
+        </span>
+      </div>
+      <div class="attrs">
+        <AttrField label="X offset" field="offsetX" value={pick("offsetX")} disabled={locked} />
+        <AttrField label="Y offset" field="offsetY" value={pick("offsetY")} disabled={locked} />
+        <AttrField label="X scale" field="scaleX" value={pick("scaleX")} disabled={locked} />
+        <AttrField label="Y scale" field="scaleY" value={pick("scaleY")} disabled={locked} />
+        <AttrField label="Angle" field="rotation" value={pick("rotation")} disabled={locked} />
+      </div>
+      <div class="row wrap">
+        <button type="button" class="btn small" disabled={locked} title="Reset alignment (Shift+R)" onClick={() => F.resetFaces(false)}>
+          Reset
+        </button>
+        <button type="button" class="btn small" disabled={locked} title="Reset aligned to the face (Alt+Shift+R)" onClick={() => F.resetFaces(true)}>
+          Face align
+        </button>
+        <button type="button" class="btn small" disabled={locked} title="Fit the texture once across each face" onClick={() => F.fitFaces()}>
+          Fit
+        </button>
+        <button type="button" class="btn small" disabled={locked} title="Flip horizontally (Ctrl+F)" onClick={() => F.flipFaces(true)}>
+          Flip ↔
+        </button>
+        <button type="button" class="btn small" disabled={locked} title="Flip vertically (Ctrl+Alt+F)" onClick={() => F.flipFaces(false)}>
+          Flip ↕
+        </button>
+      </div>
+      <p class="hint">Arrows move textures and Page Up/Down turn them while faces are selected (Shift coarse, Ctrl fine). Alt + click a face copies this texture and alignment onto it.</p>
+    </>
+  );
+}
+
+/** TrenchBroom's face inspector: face attributes, the current material and the texture browser. */
 export function FaceTab(): JSX.Element {
   void S.textureVersion.value;
   const doc = S.currentDoc.value;
@@ -65,10 +171,11 @@ export function FaceTab(): JSX.Element {
   }, [source, doc, S.roomTextures.value, S.textureVersion.value]);
   const shown = names.filter((n) => !filter || n.toLowerCase().includes(filter.toLowerCase())).slice(0, 400);
   const size = current ? textures.loadedSize(current) : undefined;
-  const hasSelection = S.selection.value.brushes.size + S.selection.value.entities.size > 0;
+  const hasSelection = S.selection.value.brushes.size + S.selection.value.entities.size + S.faceSelection.value.size > 0;
 
   return (
     <>
+      <AttributeEditor />
       <SectionTitle>Current texture</SectionTitle>
       <div class="row">
         <span class="grow mono" style={{ fontWeight: 600 }}>
@@ -81,7 +188,7 @@ export function FaceTab(): JSX.Element {
           Apply to selection
         </button>
       </div>
-      <p class="hint">New brushes get the current texture. Selecting single faces and aligning textures (offset, scale, rotation) are next on the list.</p>
+      <p class="hint">New brushes get the current texture. Shift + click selects single faces in the 3D view.</p>
 
       <SectionTitle count={names.length}>Texture browser</SectionTitle>
       <div class="row">
@@ -98,7 +205,11 @@ export function FaceTab(): JSX.Element {
             key={`${source}:${n}`}
             name={n}
             current={n === current}
-            onPick={() => (S.currentTexture.value = n)}
+            onPick={() => {
+              // As in TrenchBroom, a click applies to the selection (if any) and makes it current.
+              S.currentTexture.value = n;
+              if (hasSelection && S.canEdit.value) applyTexture(n);
+            }}
             onApply={() => applyTexture(n)}
           />
         ))}

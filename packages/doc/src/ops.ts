@@ -5,6 +5,7 @@ import {
   translateBrush,
   type Brush,
   type Entity,
+  type Face,
   type Primitive,
   type Vec3,
 } from "@gullymop/mapcore";
@@ -12,6 +13,7 @@ import {
   LOCAL_ORIGIN,
   docFormat,
   geometryOf,
+  writeFace,
   readEntity,
   readPrimitive,
   roots,
@@ -150,6 +152,79 @@ export function addBrush(doc: Y.Doc, entityId: string, brush: Brush, options?: O
     if (!prims) return;
     r.primitives.set(brush.id, writePrimitive(brush));
     prims.push([brush.id]);
+  }, originOf(options));
+}
+
+/** Face fields that can change without touching the brush's shape. */
+export type FaceChange = Partial<Pick<Face, "texture" | "uv" | "rotation" | "scaleX" | "scaleY" | "surface">>;
+
+/** Changes texturing of single faces: one map per brush id, then face id. Each field merges on its own. */
+export function setFaces(doc: Y.Doc, changes: Map<string, Map<string, FaceChange>>, options?: OpOptions): void {
+  const r = roots(doc);
+  doc.transact(() => {
+    for (const [brushId, perFace] of changes) {
+      const faces = r.primitives.get(brushId)?.get("faces") as Y.Map<Y.Map<unknown>> | undefined;
+      if (!faces) continue;
+      for (const [faceId, change] of perFace) {
+        const fm = faces.get(faceId);
+        if (!fm) continue;
+        for (const [k, v] of Object.entries(change)) {
+          if (v === undefined) continue;
+          const old = fm.get(k);
+          if (JSON.stringify(old) !== JSON.stringify(v)) fm.set(k, structuredClone(v));
+        }
+      }
+    }
+  }, originOf(options));
+}
+
+/**
+ * Replaces brushes' shapes and faces in place (same brush ids), for
+ * transforms, extrusion, clipping and vertex edits. Unchanged face fields are
+ * left alone so a concurrent retexture of a kept face survives.
+ */
+export function replaceBrushes(doc: Y.Doc, brushes: Brush[], options?: OpOptions): void {
+  const r = roots(doc);
+  doc.transact(() => {
+    for (const brush of brushes) {
+      const m = r.primitives.get(brush.id);
+      if (!m) continue;
+      m.set("geometry", geometryOf(brush));
+      let faces = m.get("faces") as Y.Map<Y.Map<unknown>> | undefined;
+      if (!faces) {
+        faces = new Y.Map();
+        m.set("faces", faces);
+      }
+      const keep = new Set(brush.faces.map((f) => f.id));
+      for (const id of [...faces.keys()]) if (!keep.has(id)) faces.delete(id);
+      for (const f of brush.faces) {
+        const fm = faces.get(f.id);
+        if (!fm) {
+          faces.set(f.id, writeFace(f));
+          continue;
+        }
+        const fields: FaceChange = { texture: f.texture, uv: f.uv, rotation: f.rotation, scaleX: f.scaleX, scaleY: f.scaleY, ...(f.surface ? { surface: f.surface } : {}) };
+        for (const [k, v] of Object.entries(fields)) {
+          if (JSON.stringify(fm.get(k)) !== JSON.stringify(v)) fm.set(k, structuredClone(v));
+        }
+      }
+    }
+  }, originOf(options));
+}
+
+/**
+ * Swaps some brushes for new ones in one step (clip into two, CSG results):
+ * deletes `remove`, adds `add` to the given entities.
+ */
+export function swapBrushes(
+  doc: Y.Doc,
+  remove: string[],
+  add: Array<{ entityId: string; primitive: Primitive }>,
+  options?: OpOptions,
+): void {
+  doc.transact(() => {
+    deleteBrushes(doc, remove, { origin: originOf(options) });
+    insertObjects(doc, { primitives: add }, { origin: originOf(options) });
   }, originOf(options));
 }
 

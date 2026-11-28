@@ -64,7 +64,7 @@ const clone = <T>(v: T): T => structuredClone(v);
 // Writing
 // ---------------------------------------------------------------------------
 
-function writeFace(face: Face): Y.Map<unknown> {
+export function writeFace(face: Face): Y.Map<unknown> {
   const m = new Y.Map<unknown>();
   m.set("texture", face.texture);
   m.set("uv", clone(face.uv));

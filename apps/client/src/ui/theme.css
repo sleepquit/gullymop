@@ -582,6 +582,7 @@ select.field {
 }
 
 .views {
+  user-select: none;
   position: relative;
   min-height: 0;
   min-width: 0;
@@ -1271,4 +1272,60 @@ select.field {
 .admin .msg.error,
 .login .msg.error {
   background: #f3c1b9;
+}
+
+/* ---- info bar (tool options above the views) ------------------------------------ */
+
+.infobar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  margin-bottom: 4px;
+  background: var(--panel);
+  box-shadow: var(--raised);
+  min-height: 32px;
+}
+
+.infobar .sep {
+  width: 2px;
+  align-self: stretch;
+  box-shadow: 1px 0 0 var(--light), -1px 0 0 var(--dark);
+  margin: 0 4px;
+}
+
+.infobar .end {
+  margin-left: auto;
+}
+
+.infobar .field {
+  min-height: 20px;
+  padding: 1px 5px;
+}
+
+/* Face attribute editor. */
+.attrs {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto minmax(0, 1fr) auto;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.attrs .field {
+  width: 100%;
+  font-family: var(--mono);
+}
+
+.spin {
+  display: flex;
+  flex-direction: column;
+}
+
+.spin .btn {
+  min-height: 11px;
+  height: 11px;
+  padding: 0 4px;
+  font-size: 7px;
+  line-height: 1;
 }

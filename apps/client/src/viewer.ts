@@ -28,6 +28,7 @@ export const SELECTION_COLOR = 0xff3b30;
 export interface PickHit {
   entityId: string;
   brushId?: string;
+  faceId?: string;
   point: Vec3;
   distance: number;
 }
@@ -299,6 +300,7 @@ export class MapViewer {
   private content = new THREE.Group();
   private overlay = new THREE.Group();
   private highlights = new Map<string, THREE.Group>();
+  private overlays = new Map<string, THREE.Group>();
   private ghosts = new Map<string, Ghost>();
   private layerGroups = new Map<string, THREE.Group>();
   private materials: THREE.MeshLambertMaterial[] = [];
@@ -616,6 +618,14 @@ export class MapViewer {
     this.camera3d.updateMatrixWorld();
   }
 
+  /** The pick ray through a screen position in a pane. */
+  ray(kind: PaneKind, clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null {
+    if (!this.setRay(kind, clientX, clientY)) return null;
+    const o = this.raycaster.ray.origin;
+    const d = this.raycaster.ray.direction;
+    return { origin: [o.x, o.y, o.z], dir: [d.x, d.y, d.z] };
+  }
+
   /** Ray direction through a screen position in the 3D pane. */
   rayDirection(clientX: number, clientY: number): THREE.Vector3 {
     this.setRay("3d", clientX, clientY);
@@ -856,12 +866,12 @@ export class MapViewer {
       for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) if (!o.visible) visible = false;
       if (!visible) continue;
       const point: Vec3 = [hit.point.x, hit.point.y, hit.point.z];
-      const owners = hit.object.userData["owners"] as Array<{ entityId: string; brushId: string }> | undefined;
+      const owners = hit.object.userData["owners"] as Array<{ entityId: string; brushId: string; faceId: string }> | undefined;
       if (owners && hit.faceIndex != null) {
         const owner = owners[hit.faceIndex];
         if (owner && !seen.has(owner.brushId)) {
           seen.add(owner.brushId);
-          out.push({ entityId: owner.entityId, brushId: owner.brushId, point, distance: hit.distance });
+          out.push({ entityId: owner.entityId, brushId: owner.brushId, faceId: owner.faceId, point, distance: hit.distance });
         }
         continue;
       }
@@ -924,6 +934,115 @@ export class MapViewer {
     }
     this.overlay.add(group);
     this.highlights.set(key, group);
+  }
+
+  /**
+   * Draws faces (polygons) as a tinted overlay with an outline, under a key:
+   * selected faces in red, the face under the cursor for extrusion in yellow.
+   */
+  setFaceOverlay(key: string, polygons: Vec3[][], color: number, fillOpacity: number): void {
+    this.removeOverlay(key);
+    if (polygons.length === 0) return;
+    const tris: number[] = [];
+    const lines: number[] = [];
+    for (const poly of polygons) {
+      for (let i = 1; i < poly.length - 1; i++) tris.push(...poly[0]!, ...poly[i]!, ...poly[i + 1]!);
+      for (let i = 0; i < poly.length; i++) lines.push(...poly[i]!, ...poly[(i + 1) % poly.length]!);
+    }
+    const group = new THREE.Group();
+    const fillGeo = new THREE.BufferGeometry();
+    fillGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(tris), 3));
+    const fill = new THREE.Mesh(
+      fillGeo,
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: fillOpacity, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    );
+    fill.layers.set(L3D);
+    fill.raycast = () => undefined;
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(lines), 3));
+    const outline = new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color, depthTest: false }));
+    outline.layers.enable(L3D);
+    outline.layers.enable(L2D);
+    outline.renderOrder = 999;
+    outline.raycast = () => undefined;
+    group.add(fill, outline);
+    this.overlays.set(key, group);
+    this.overlay.add(group);
+    this.invalidate();
+  }
+
+  /** Square handles at points (vertex, edge and face handles, clip points), fixed size on screen. */
+  setHandles(key: string, points: Vec3[], color: number, selected: Vec3[] = []): void {
+    this.removeOverlay(key);
+    if (points.length === 0 && selected.length === 0) return;
+    const group = new THREE.Group();
+    const make = (pts: Vec3[], c: number, sizePx: number): void => {
+      if (pts.length === 0) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pts.flat()), 3));
+      const mat = new THREE.PointsMaterial({ color: c, size: sizePx, sizeAttenuation: false, depthTest: false });
+      const p = new THREE.Points(geo, mat);
+      p.layers.enable(L3D);
+      p.layers.enable(L2D);
+      p.renderOrder = 1001;
+      p.raycast = () => undefined;
+      group.add(p);
+    };
+    make(points, color, 7 * Math.min(window.devicePixelRatio, 2));
+    make(selected, SELECTION_COLOR, 9 * Math.min(window.devicePixelRatio, 2));
+    this.overlays.set(key, group);
+    this.overlay.add(group);
+    this.invalidate();
+  }
+
+  /** Line segments overlay (clip plane outline, rotate handle, scale box), under a key. */
+  setLines(key: string, segments: Vec3[], color: number, dashed = false): void {
+    this.removeOverlay(key);
+    if (segments.length < 2) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segments.flat()), 3));
+    const mat = dashed
+      ? new THREE.LineDashedMaterial({ color, depthTest: false, dashSize: 6, gapSize: 4 })
+      : new THREE.LineBasicMaterial({ color, depthTest: false });
+    const l = new THREE.LineSegments(geo, mat);
+    if (dashed) l.computeLineDistances();
+    l.layers.enable(L3D);
+    l.layers.enable(L2D);
+    l.renderOrder = 1000;
+    l.raycast = () => undefined;
+    const group = new THREE.Group();
+    group.add(l);
+    this.overlays.set(key, group);
+    this.overlay.add(group);
+    this.invalidate();
+  }
+
+  private removeOverlay(key: string): void {
+    const old = this.overlays.get(key);
+    if (!old) return;
+    this.overlay.remove(old);
+    old.traverse((o) => {
+      if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments || o instanceof THREE.Points) {
+        o.geometry.dispose();
+        (o.material as THREE.Material).dispose();
+      }
+    });
+    this.overlays.delete(key);
+    this.invalidate();
+  }
+
+  /** Screen position (client pixels) of a world point in a pane, or null if behind the camera. */
+  projectToScreen(kind: PaneKind, p: Vec3): [number, number] | null {
+    const r = this.paneRect(kind);
+    if (!r) return null;
+    const cam = kind === "3d" ? this.camera3d : this.place2D(kind, r.w, r.h);
+    if (kind === "3d") {
+      this.camera3d.aspect = r.w / r.h;
+      this.camera3d.updateProjectionMatrix();
+    }
+    const v = new THREE.Vector3(...p).project(cam);
+    if (v.z > 1 || v.z < -1) return null;
+    return [r.x + ((v.x + 1) / 2) * r.w, r.y + ((1 - v.y) / 2) * r.h];
   }
 
   /** Shows the box of a brush being drawn, or nothing. */

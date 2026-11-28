@@ -1,5 +1,6 @@
 import type { JSX } from "preact";
 import { action, setToolbarAlign } from "../app/actions";
+import { setTool } from "../app/tools";
 import { openContextMenu } from "./ContextMenu";
 import { exportMap } from "../app/controller";
 import { setGrid } from "../app/edit";
@@ -20,19 +21,27 @@ const TRANSFORMS: Array<[id: string, icon: string, key: string]> = [
   ["tool.rotate", "rotate", "R"],
   ["tool.scale", "scale", "T"],
   ["tool.shear", "shear", "G"],
+  ["tool.sweep", "sweep", "Y"],
 ];
 
 function ToolButton(props: { id: string; icon: string; letter: string }): JSX.Element {
   const a = action(props.id);
   const Icon = ICONS[props.icon]!;
+  void S.tool.value;
+  void S.canEdit.value;
+  const on = a.checked?.() ?? false;
+  const enabled = a.enabled ? a.enabled() : true;
+  const built = props.id !== "tool.sweep";
   return (
     <button
       type="button"
-      class="btn icon"
+      class={`btn icon${on ? " pressed" : ""}`}
       aria-label={`${a.label} (${props.letter})`}
-      title={`${a.label} (${props.letter}) — not built yet`}
+      aria-pressed={on}
+      title={`${a.label} (${props.letter})${a.hint ? ` — ${a.hint}` : ""}${built ? "" : " — not built yet"}`}
+      disabled={!enabled && built}
       onClick={() => a.run(S.focusedPane.value)}
-      style={{ opacity: 0.55 }}
+      style={built ? undefined : { opacity: 0.55 }}
     >
       <Icon />
       {props.letter}
@@ -60,9 +69,11 @@ export function Toolbar(): JSX.Element {
       <div class="toolgroup">
         <button
           type="button"
-          class="btn icon pressed"
+          class={`btn icon${S.tool.value === null ? " pressed" : ""}`}
           aria-label="Select and move (no tool active)"
-          title={`Select, move and draw brushes: no tool active (${formatChord("Shift+Esc")})`}
+          aria-pressed={S.tool.value === null}
+          title={`Select, move, draw and extrude: no tool active (${formatChord("Shift+Esc")})`}
+          onClick={() => setTool(null)}
         >
           {ICONS["select"]!()}
         </button>

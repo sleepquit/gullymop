@@ -403,3 +403,32 @@ describe("insertObjects (duplicate and paste)", () => {
     expect(serializeMap(toMapDoc(doc))).toBe(serializeMap(map));
   });
 });
+
+describe("shape edits", () => {
+  it("replaces a brush in place, setFaces merges per field, swapBrushes is one undo step", async () => {
+    const { clipBrush, transformBrush, about, rotationMatrix } = await import("@gullymop/mapcore");
+    const { replaceBrushes, setFaces, swapBrushes } = await import("../src");
+    const map = createStarterMap();
+    const [a, b] = pair(map);
+    const world = map.entities[0]!;
+    const brush = world.primitives[0]! as Brush;
+    const undo = createUndoManager(a);
+
+    // Rotate on A while B retextures one face: both survive.
+    const rotated = transformBrush(brush, about([0, 0, 0], rotationMatrix(2, 90)));
+    replaceBrushes(a, [rotated]);
+    setFaces(b, new Map([[brush.id, new Map([[brush.faces[0]!.id, { texture: "new_tex" }]])]]));
+    sync(a, b);
+    const merged = toMapDoc(a).entities[0]!.primitives[0]! as Brush;
+    expect(merged.faces[0]!.texture).toBe("new_tex");
+    expect(merged.faces[0]!.points).toEqual(rotated.faces[0]!.points);
+
+    undo.stopCapturing();
+    const half = clipBrush(merged, [[0, 0, -1000], [0, 0, 1000], [0, 1, 0]], "cut", "valve")!;
+    const piece = { ...half, id: "piece" };
+    swapBrushes(a, [merged.id], [{ entityId: world.id, primitive: piece }]);
+    expect(toMapDoc(a).entities[0]!.primitives.map((p) => p.id)).toEqual(["piece"]);
+    undo.undo();
+    expect(toMapDoc(a).entities[0]!.primitives.map((p) => p.id)).toEqual([merged.id]);
+  });
+});

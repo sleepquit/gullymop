@@ -24,7 +24,8 @@ import {
 } from "../objects";
 import { emptySelection, isContainerEntity, isEmpty, movableIds, type Selection } from "../selection";
 import { VIEW_AXES, axisVector, nextGrid, snap, type PaneKind } from "../views";
-import { selectionBounds, setSelection, viewer } from "./controller";
+import { selectionBounds, setSelection, updateHighlights, viewer } from "./controller";
+import { applyTextureToFaces } from "./faces";
 import * as S from "./store";
 
 /**
@@ -195,6 +196,10 @@ export function selectAll(): void {
 
 export function deselectAll(): void {
   setSelection(emptySelection());
+  if (S.faceSelection.value.size > 0) {
+    S.faceSelection.value = new Set();
+    updateHighlights();
+  }
 }
 
 export function invertSelection(): void {
@@ -396,8 +401,12 @@ export function removeEntityProperty(entityId: string, key: string): void {
   removeProperty(session.doc, entityId, key);
 }
 
-/** Puts a texture on every face of the selected brushes. */
+/** Puts a texture on the selected faces, or every face of the selected brushes. */
 export function applyTexture(name: string): void {
+  if (S.faceSelection.value.size > 0) {
+    applyTextureToFaces(name);
+    return;
+  }
   S.currentTexture.value = name;
   const session = S.session.value;
   const doc = S.currentDoc.value;
