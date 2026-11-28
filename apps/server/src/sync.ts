@@ -26,6 +26,55 @@ function send(ws: WebSocket, message: Uint8Array): void {
   });
 }
 
+const MAX_PRESENCE_BYTES = 4096;
+const COLOR = /^#[0-9a-fA-F]{3,8}$/;
+
+/**
+ * Presence comes from clients, so the server vouches for who they are: the
+ * name and client id in it are the ones on the connection's signed ticket, a
+ * color must be a plain hex color, and a connection cannot write (or erase)
+ * the presence of a Yjs client that another connection owns. Returns the
+ * cleaned update, or null if nothing is left of it.
+ */
+export function sanitizeAwareness(room: Room, ws: WebSocket, info: ConnInfo, update: Uint8Array): Uint8Array | null {
+  const owners = new Map<number, WebSocket>();
+  for (const [other, c] of room.conns) for (const id of c.awarenessIds) owners.set(id, other);
+  const decoder = decoding.createDecoder(update);
+  const count = decoding.readVarUint(decoder);
+  const kept: Array<{ id: number; clock: number; json: string }> = [];
+  for (let i = 0; i < count; i++) {
+    const id = decoding.readVarUint(decoder);
+    const clock = decoding.readVarUint(decoder);
+    let json = decoding.readVarString(decoder);
+    const owner = owners.get(id);
+    if (owner && owner !== ws) continue;
+    if (json.length > MAX_PRESENCE_BYTES) continue;
+    if (json !== "null") {
+      try {
+        const state = JSON.parse(json) as Record<string, unknown> | null;
+        if (state && typeof state === "object") {
+          const user = (typeof state["user"] === "object" && state["user"] !== null ? state["user"] : {}) as Record<string, unknown>;
+          const color = typeof user["color"] === "string" && COLOR.test(user["color"]) ? user["color"] : "#9aa5a3";
+          state["user"] = { ...user, name: info.name, clientId: info.clientId, color };
+          json = JSON.stringify(state);
+        }
+      } catch {
+        continue;
+      }
+    }
+    kept.push({ id, clock, json });
+  }
+  if (kept.length === 0) return null;
+  const enc = encoding.createEncoder();
+  encoding.writeVarUint(enc, kept.length);
+  for (const k of kept) {
+    encoding.writeVarUint(enc, k.id);
+    encoding.writeVarUint(enc, k.clock);
+    encoding.writeVarString(enc, k.json);
+  }
+  return encoding.toUint8Array(enc);
+}
+
 function broadcast(room: Room, message: Uint8Array): void {
   for (const ws of room.conns.keys()) send(ws, message);
 }
@@ -127,7 +176,8 @@ export function attachConnection(room: Room, ws: WebSocket, info: ConnInfo, onAc
           onActivity();
         }
       } else if (type === MESSAGE_AWARENESS) {
-        awarenessProtocol.applyAwarenessUpdate(room.awareness, decoding.readVarUint8Array(decoder), ws);
+        const update = sanitizeAwareness(room, ws, info, decoding.readVarUint8Array(decoder));
+        if (update) awarenessProtocol.applyAwarenessUpdate(room.awareness, update, ws);
       }
     } catch (e) {
       console.error("Bad message from client:", e);

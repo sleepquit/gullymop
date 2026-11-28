@@ -44,7 +44,6 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 - History: thinning over time, "revert by person", "recently deleted" panel,
   timeline overlay.
 - Seat hold of about 2 minutes after disconnect (seats free immediately now).
-- Awareness identity (name, color) is trusted from the client.
 - Export bundles (map + textures + config) and an "unexported changes" warning
   on leaving.
 

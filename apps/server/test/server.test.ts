@@ -207,9 +207,9 @@ describe("live collaboration", () => {
 
   it("shares presence between clients and clears it on disconnect", async () => {
     const { room } = await createRoom();
-    const a = await connected(room.id);
+    const a = await connected(room.id, { name: "Ana" });
     const b = await connected(room.id);
-    a.provider.awareness.setLocalStateField("user", { name: "Ana" });
+    a.provider.awareness.setLocalStateField("user", { name: "anything" });
     await waitFor(() => [...b.provider.awareness.getStates().values()].some((s) => (s as any).user?.name === "Ana"));
 
     a.provider.destroy();
@@ -224,6 +224,21 @@ describe("live collaboration", () => {
       const s = server.manager.summary(server.manager.get(room.id)!);
       return s.editors === 1 && s.spectators === 1;
     });
+  });
+});
+
+describe("presence", () => {
+  it("shows the name on the ticket, whatever the client claims", async () => {
+    const { room } = await createRoom();
+    const a = await connected(room.id, { name: "Ann" });
+    const b = await connected(room.id, { name: "Bo" });
+    b.provider.awareness.setLocalStateField("user", { name: "Ann (admin)", color: "javascript:alert(1)", clientId: "someone-else" });
+    const bId = b.doc.clientID;
+    await waitFor(() => (a.provider.awareness.getStates().get(bId) as any)?.user?.name !== undefined);
+    const seen = (a.provider.awareness.getStates().get(bId) as any).user;
+    expect(seen.name).toBe("Bo");
+    expect(seen.clientId).not.toBe("someone-else");
+    expect(seen.color).toMatch(/^#/);
   });
 });
 
