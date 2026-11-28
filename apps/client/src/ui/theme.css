@@ -1,5 +1,5 @@
 /*
- * Gullymop's look: a pastel take on Motif / CDE. Raised and sunken 2px
+ * gullymop's look: a pastel take on Motif / CDE. Raised and sunken 2px
  * bevels, a dusty-rose title bar, sea-foam panels, IBM Plex type. Every
  * color is a variable here, so a different palette is one block of edits.
  */
@@ -499,7 +499,7 @@ select.field {
   gap: 10px;
 }
 
-/* Gullymop's default: tools centered, people and download on the right. */
+/* gullymop's default: tools centered, people and download on the right. */
 .toolbar.center {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);

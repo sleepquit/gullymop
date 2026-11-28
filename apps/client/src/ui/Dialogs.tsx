@@ -197,9 +197,9 @@ export function Dialogs(): JSX.Element | null {
   if (d === "report") return <ReportDialog />;
   if (d === "about") {
     return (
-      <Dialog title="About Gullymop" onClose={close} buttons={<button type="button" class="btn" onClick={close}>Close</button>}>
+      <Dialog title="About gullymop" onClose={close} buttons={<button type="button" class="btn" onClick={close}>Close</button>}>
         <p>
-          <strong>Gullymop</strong> is a browser-based, real-time collaborative map editor for people who build levels in TrenchBroom. The
+          <strong>gullymop</strong> is a browser-based, real-time collaborative map editor for people who build levels in TrenchBroom. The
           <code>.map</code> file is always yours to take away.
         </p>
         <p class="hint">Its layout, controls and shortcuts follow TrenchBroom, which is the editor it is made to sit next to.</p>

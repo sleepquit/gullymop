@@ -4,7 +4,7 @@
 #   sudo useradd --system --home /var/lib/gullymop --shell /usr/sbin/nologin gullymop
 # Data lives in /var/lib/gullymop (StateDirectory below creates it).
 [Unit]
-Description=Gullymop collaborative map editor
+Description=gullymop collaborative map editor
 After=network-online.target
 Wants=network-online.target
 

@@ -292,7 +292,7 @@ const list: Action[] = [
 
   // Help
   { id: "help.shortcuts", label: "Keyboard Shortcuts", keys: ["F1"], run: () => (S.dialog.value = "shortcuts") },
-  { id: "help.about", label: "About Gullymop", run: () => (S.dialog.value = "about") },
+  { id: "help.about", label: "About gullymop", run: () => (S.dialog.value = "about") },
 ];
 
 export const ACTIONS = new Map(list.map((a) => [a.id, a]));

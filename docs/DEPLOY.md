@@ -1,6 +1,6 @@
-# Deploying Gullymop
+# Deploying gullymop
 
-Gullymop is one Node process. It serves the web app, the HTTP API and the
+gullymop is one Node process. It serves the web app, the HTTP API and the
 WebSocket (`/ws`) on one port and keeps everything in one data folder. Put a
 reverse proxy with HTTPS in front of it and back up the data folder.
 

@@ -1,4 +1,4 @@
-# Gullymop: build the client and the bundled server, then run on plain Node.
+# gullymop: build the client and the bundled server, then run on plain Node.
 FROM node:22-slim AS build
 WORKDIR /src
 RUN corepack enable

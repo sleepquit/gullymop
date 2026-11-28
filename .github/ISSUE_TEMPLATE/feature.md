@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Something TrenchBroom does that Gullymop does not, or an idea for working together
+about: Something TrenchBroom does that gullymop does not, or an idea for working together
 labels: enhancement
 ---
 

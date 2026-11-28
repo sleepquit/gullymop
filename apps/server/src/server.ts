@@ -432,7 +432,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         `// ${summary.name}`,
         ...(summary.author ? [`// By ${summary.author}`] : []),
         `// License: ${license.label}${license.url ? ` ${license.url}` : ""}`,
-        `// Exported from Gullymop`,
+        `// Exported from gullymop`,
         "",
       ].join("\n");
       const text = header + serializeMap(toMapDoc(room.doc));

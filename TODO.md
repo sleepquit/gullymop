@@ -1,15 +1,15 @@
 # TODO
 
-Notes for picking the project up again. Roughly in priority order within each
-section. See README.md for what exists and docs/DESIGN.md for the design.
+What is done and what is still open, by area, roughly in priority order
+within each section. See README.md for what exists and docs/DESIGN.md for the
+design. Ideas and bug reports are welcome as issues.
 
 ## Deployment
 
 Done: `pnpm build` + `pnpm start` on plain Node, Dockerfile and compose,
 systemd unit, Caddy and nginx examples, backup script, CI, idle rooms
-unloaded from memory, load test (see docs/DEPLOY.md). Still open:
-
-- Try it on a real small VPS (the load numbers are from a dev container).
+unloaded from memory, load test (see docs/DEPLOY.md), running on a small
+VPS behind Caddy alongside another Node app, admin activity page.
 
 ## Editor completeness
 
@@ -72,6 +72,6 @@ Done: the name is gullymop (a gully is a trench, a mop is a broom).
   against the dev servers, using `window.__gullymop` (viewer, store, edit
   commands, rebuild timings); the scripts are not committed. Use two separate
   browser launches for two-user tests.
-- Tests: mapcore 90, doc 29, client 59, server 70 (CI runs them, builds, and
+- Tests: mapcore 118, doc 34, client 70, server 87 (CI runs them, builds, and
   starts the bundle and the Docker image).
 - `apps/server/scripts/load.ts` is the server load test (see docs/DEPLOY.md).

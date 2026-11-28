@@ -43,7 +43,7 @@ function when(ms: number | null): string {
 }
 
 export function mountAdmin(): void {
-  document.title = "Gullymop admin";
+  document.title = "gullymop admin";
   const app = document.getElementById("app")!;
   app.className = "admin";
   let refreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -270,7 +270,7 @@ export function mountAdmin(): void {
       el(
         "div",
         { class: "dashboard" },
-        el("header", {}, el("h1", {}, "Gullymop admin"), el("span", { class: "tag" }, `signed in as ${me}`), logout),
+        el("header", {}, el("h1", {}, "gullymop admin"), el("span", { class: "tag" }, `signed in as ${me}`), logout),
         reportBox,
         activityBox,
         el("h2", {}, "Rooms"),

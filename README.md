@@ -1,24 +1,30 @@
-# Gullymop
+# gullymop
 
 A browser-based, real-time collaborative map editor for people who build levels
 in [TrenchBroom](https://trenchbroom.github.io/). Think "Google Sheets for
 TrenchBroom": several people in one room, editing the same map at once, with
 the `.map` file as the format you can always take away.
 
-> **Status: first release candidate.** Rooms, live multi-user editing,
-> presence, chat, texture upload, version history, admin tools and public
-> maps all work, and the editor has TrenchBroom's layout, controls and tools:
-> a 3D view plus top, front and side views, drawing, moving, extruding,
-> clipping, vertex editing, rotate, scale and shear, CSG, face texturing,
-> layers and groups, all on TrenchBroom's default shortcuts. See
-> [TODO.md](TODO.md) for what is still missing.
+(A gully is a trench and a mop is a broom.)
+
+> **Status: early, and in use.** Rooms, live multi-user editing, presence,
+> chat, texture upload, version history, admin tools and public maps all
+> work, and it runs on a small VPS next to other apps. The editor has
+> TrenchBroom's layout, controls and tools: a 3D view plus top, front and
+> side views, drawing, moving, extruding, clipping, vertex editing, rotate,
+> scale and shear, CSG, face texturing, layers, groups and linked groups,
+> entity models, all on TrenchBroom's default shortcuts. Expect rough edges;
+> [issues](https://github.com/sleepquit/gullymop/issues) are welcome, and
+> [TODO.md](TODO.md) lists what is still missing.
 
 ![Two people editing the demo map](docs/screenshots/editor.png)
 
 ## Goals
 
-- Edit **Valve 220** (first) and **Standard** maps; more formats later.
-- Lossless round trip with TrenchBroom, including its layers and groups.
+- Edit **Valve 220** and **Standard** maps (Quake 2 surface flags kept;
+  Quake 3 patches and brush primitives kept byte for byte, drawn and movable).
+- Lossless round trip with TrenchBroom, including its layers, groups and
+  linked groups.
 - Driven by your own `GameConfig.cfg` and `.fgd` files.
 - 2-4 simultaneous editors per room, with presence (ghost avatars), chat,
   per-user undo and version history.
@@ -28,8 +34,9 @@ the `.map` file as the format you can always take away.
 
 Not goals: compiling maps or launching a game.
 
-See [docs/DESIGN.md](docs/DESIGN.md) for the design decisions and
-[TODO.md](TODO.md) for open work.
+See [docs/DESIGN.md](docs/DESIGN.md) for the design decisions,
+[TODO.md](TODO.md) for open work, [docs/DEPLOY.md](docs/DEPLOY.md) to run
+your own server and [CONTRIBUTING.md](CONTRIBUTING.md) to help.
 
 ## Repository layout
 
@@ -94,7 +101,7 @@ an info bar with the active tool's options, the map views, the **inspector**
 Ctrl+5 the inspector), and a status bar. *Help › Keyboard Shortcuts* (F1)
 lists every binding.
 
-Gullymop's own touches, all in *File › Preferences* (Ctrl+,):
+gullymop's own touches, all in *File › Preferences* (Ctrl+,):
 - The toolbar is **centered**; choose *Aligned left* for TrenchBroom's layout
   (or right click the toolbar). It can also sit at the **bottom** of the window.
 - The info panel (Chat, Console, Issues) can go **above the views** instead of
@@ -403,7 +410,7 @@ pnpm --filter @gullymop/mapcore roundtrip path/to/level.map
 
 ## License
 
-Gullymop is free software under the GNU General Public License, version 3 or
+gullymop is free software under the GNU General Public License, version 3 or
 (at your option) any later version: see [LICENSE](LICENSE). You can use,
 change, host and sell it; if you give copies of it (or of a changed version)
 to others, they get the source and the same freedoms. That includes the web

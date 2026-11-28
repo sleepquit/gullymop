@@ -1,5 +1,5 @@
 // Edit › Select by Line Number: finds the entities and brushes that the given
-// line numbers fall in, in the .map text as Gullymop writes it (Download .map).
+// line numbers fall in, in the .map text as gullymop writes it (Download .map).
 import { getProperty, serializeMap, type MapDoc } from "@gullymop/mapcore";
 import { selectionTarget, type Selection } from "./selection";
 

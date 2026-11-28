@@ -42,7 +42,7 @@ function LayoutPage(): JSX.Element {
         <span class="group-title">Toolbar</span>
         <label class="check">
           <input type="radio" name="tb" checked={S.toolbarAlign.value === "center"} onChange={() => setToolbarAlign("center")} />
-          Centered (Gullymop)
+          Centered (gullymop)
         </label>
         <label class="check">
           <input type="radio" name="tb" checked={S.toolbarAlign.value === "left"} onChange={() => setToolbarAlign("left")} />

@@ -13,12 +13,12 @@ export function Lobby(): JSX.Element {
       <div class="window">
         <div class="titlebar">
           <span aria-hidden="true" />
-          <div class="title">Gullymop — Rooms</div>
+          <div class="title">gullymop — Rooms</div>
           <span aria-hidden="true" />
         </div>
         <header class="lobby-head">
           <div>
-            <h1>Gullymop</h1>
+            <h1>gullymop</h1>
             <p class="tagline">Build TrenchBroom maps together, live, in your browser.</p>
           </div>
           <label class="stack" style={{ minWidth: "220px" }}>

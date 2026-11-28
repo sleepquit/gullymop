@@ -1,5 +1,5 @@
 #!/bin/sh
-# Backs up a Gullymop data directory into a dated .tar.gz and keeps the
+# Backs up a gullymop data directory into a dated .tar.gz and keeps the
 # newest KEEP archives. Safe while the server runs: every file is written to
 # a temporary name and renamed into place, so a copy never sees half a file.
 #

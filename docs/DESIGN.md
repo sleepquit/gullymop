@@ -1,4 +1,4 @@
-# Gullymop design notes
+# gullymop design notes
 
 Decisions made so far. Items marked **open** are undecided.
 
@@ -58,7 +58,7 @@ Decided in the "first release" pass:
   have Ctrl+T or Ctrl+Page Up/Down, so Select Touching and the vertical
   duplicate-and-move keys get alternatives, and full screen requests the
   Keyboard Lock API so the originals work there.
-- **Gullymop's spin on the layout:** the toolbar is centered by default
+- **gullymop's spin on the layout:** the toolbar is centered by default
   (left alignment is a preference), and each inspector tab can live in a left
   or a right dock. An info bar above the views shows the active tool's options,
   as TrenchBroom's does.
@@ -147,8 +147,11 @@ Server: room per map (CRDT doc, validation, snapshots, chat), SQLite/Postgres,
 - Tree: worldspawn, layers, groups, entities, brushes, faces. Every node has a
   stable id assigned at import (ids are never written to `.map`).
 - Brush geometry (face planes) is one atomic value: last writer wins.
-- Face appearance (texture, UV) is a map keyed by stable face id, so a retexture
-  and a move merge cleanly.
+- Face appearance is keyed by stable face id, in two maps: the texture name,
+  and one value with the alignment (UV, rotation, scale, surface flags). A
+  retexture and a move (which realigns textures) merge cleanly; two people
+  realigning the same face at once: the later alignment wins. (Older rooms
+  used a Y.Map per face with a register per field and are still read.)
 - Entity properties merge per key.
 - Compound operations (CSG, clip, group) are single transactions.
 - Delete beats concurrent edit; undo can resurrect.

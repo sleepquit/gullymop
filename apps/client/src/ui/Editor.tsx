@@ -62,7 +62,7 @@ export function Editor(): JSX.Element {
   const dragInfo = useCallback((d: number) => setInfoHeight((h) => clamp(h + (S.infoPos.value === "top" ? d : -d), 90, 520)), []);
 
   const roomName = S.roomInfo.value?.name;
-  const title = roomName ? `Gullymop — room “${roomName}”` : S.mapLabel.value ? `Gullymop — ${S.mapLabel.value}` : "Gullymop";
+  const title = roomName ? `gullymop — room “${roomName}”` : S.mapLabel.value ? `gullymop — ${S.mapLabel.value}` : "gullymop";
   useEffect(() => {
     document.title = title;
   }, [title]);
