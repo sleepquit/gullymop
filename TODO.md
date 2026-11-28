@@ -55,9 +55,6 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Public maps
 
-- The viewer is a snapshot loaded once and does not refresh while the room
-  changes.
-- The non-owner view of the Public map panel has not been browser-tested.
 - Thumbnails, search/sort, report button.
 
 ## Performance

@@ -119,7 +119,7 @@ function parseDefaultColor(text: string | undefined): [number, number, number] |
 }
 
 /** Loads whatever map the current mode shows and rebuilds the view from scratch. */
-export async function refreshMap(): Promise<void> {
+export async function refreshMap(opts: { keepCamera?: boolean } = {}): Promise<void> {
   const token = ++runToken;
   let doc: MapDoc | undefined;
   const session = S.session.value;
@@ -170,7 +170,7 @@ export async function refreshMap(): Promise<void> {
       S.logMessage("warn", `This map is ${doc.format} format, but ${config.name} lists ${config.fileFormats.map((f) => f.format).join(", ")}.`);
     }
   }
-  applyDoc(doc, session !== undefined && !firstRoomBuild);
+  applyDoc(doc, opts.keepCamera === true || (session !== undefined && !firstRoomBuild));
   if (session) firstRoomBuild = false;
 }
 
@@ -603,13 +603,39 @@ export async function viewPublicMap(id: string): Promise<void> {
       S.lobbyMessage.value = "";
     });
     await refreshMap();
+    watchPublicMap(id);
   } catch (e) {
     S.lobbyMessage.value = errorText(e);
     void refreshRoomList();
   }
 }
 
+/** While a public map is open, picks up the room's changes every 20 seconds (keeping the camera). */
+let publicWatch: ReturnType<typeof setInterval> | undefined;
+function watchPublicMap(id: string): void {
+  clearInterval(publicWatch);
+  publicWatch = setInterval(() => {
+    const current = S.publicView.value;
+    if (!current || current.map.id !== id || document.hidden) {
+      if (!current || current.map.id !== id) clearInterval(publicWatch);
+      return;
+    }
+    void (async () => {
+      try {
+        const data = await getPublicMap(id);
+        if (S.publicView.value?.map.id !== id || data.map.lastActivity === current.map.lastActivity) return;
+        textures.setRemote(new Map(Object.entries(data.textures)), (hash) => fetchPublicTexture(id, hash));
+        S.publicView.value = { map: data.map, doc: data.doc };
+        await refreshMap({ keepCamera: true });
+      } catch {
+        // Gone or unlisted: keep showing what we have.
+      }
+    })();
+  }, 20_000);
+}
+
 export function clearPublicView(): void {
+  clearInterval(publicWatch);
   if (!S.publicView.value) return;
   S.publicView.value = undefined;
   textures.clearRemote();
