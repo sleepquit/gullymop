@@ -6,7 +6,7 @@ import { extname, join, normalize, sep } from "node:path";
 import { WebSocketServer } from "ws";
 import { setTextureEntry, textureManifest, toMapDoc } from "@gullymop/doc";
 import { serializeMap } from "@gullymop/mapcore";
-import { CONTENT_TYPES, sniffImage, validTextureName, type ImageExt } from "./blobs";
+import { CONTENT_TYPES, imageSize, sniffImage, validTextureName, type ImageExt } from "./blobs";
 import type { ServerConfig } from "./config";
 import { RoomError, RoomManager, cleanName, type CheckpointInfo } from "./rooms";
 import { AdminStore } from "./admins";
@@ -166,6 +166,11 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       const body = await readBody(req, config.maxTextureBytes);
       const ext = sniffImage(body, query.get("ext") === "tga");
       if (!ext) throw new RoomError(415, "Only PNG, JPEG, WebP and TGA images can be uploaded.");
+      const dims = imageSize(body, ext);
+      if (!dims || dims.width < 1 || dims.height < 1) throw new RoomError(415, "That image looks damaged.");
+      if (dims.width > config.maxTextureSize || dims.height > config.maxTextureSize) {
+        throw new RoomError(413, `Textures can be at most ${config.maxTextureSize} pixels wide and high.`);
+      }
 
       const manifest = textureManifest(room.doc);
       const kept = [...manifest].filter(([n]) => n !== name).map(([, e]) => e);
@@ -179,6 +184,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       }
 
       const newHash = manager.blobs.put(body, ext);
+      room.knownHashes.add(newHash);
       const entry = { hash: newHash, ext, bytes: body.length, by: ticket.name, at: Date.now() };
       setTextureEntry(room.doc, name, entry);
       return sendJson(res, 200, { name, ...entry });

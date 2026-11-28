@@ -51,9 +51,9 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 ## Safety and moderation (before an open public instance)
 
 - Name length limit and filter, Report button, admin review queue.
-- Texture uploads: decode and re-encode, strip metadata, reject odd files.
-- Editors can write arbitrary entries to the texture manifest (extensions are
-  allowlisted, hashes are not checked against existing blobs).
+- Texture uploads: re-encoding to strip metadata (type is sniffed from the
+  bytes and the header's size is checked; there is no image decoder on the
+  server yet).
 - Per-room storage caps beyond textures; per-IP limits on chat.
 
 ## Public maps

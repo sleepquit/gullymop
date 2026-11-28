@@ -25,6 +25,8 @@ export interface ServerConfig {
   allowUnlisted: boolean;
   /** Largest single texture upload. */
   maxTextureBytes: number;
+  /** Largest texture width or height in pixels. */
+  maxTextureSize: number;
   /** Most textures one room may hold. */
   maxRoomTextures: number;
   /** Most total texture bytes one room may hold. */
@@ -63,6 +65,7 @@ export function loadConfig(
     createsPerHour: Number(env["GULLYMOP_CREATES_PER_HOUR"] ?? 20),
     allowUnlisted: env["GULLYMOP_ALLOW_UNLISTED"] === "1",
     maxTextureBytes: Number(env["GULLYMOP_MAX_TEXTURE_BYTES"] ?? 4 * 1024 * 1024),
+    maxTextureSize: Number(env["GULLYMOP_MAX_TEXTURE_SIZE"] ?? 4096),
     maxRoomTextures: Number(env["GULLYMOP_MAX_ROOM_TEXTURES"] ?? 500),
     maxRoomTextureBytes: Number(env["GULLYMOP_MAX_ROOM_TEXTURE_BYTES"] ?? 64 * 1024 * 1024),
     ...overrides,

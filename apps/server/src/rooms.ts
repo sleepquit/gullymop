@@ -11,12 +11,16 @@ import {
   docFormat,
   initDocFromMap,
   roots,
+  TEXTURE_ORIGIN,
   textureManifest,
   toMapDoc,
   type TextureEntry,
 } from "@gullymop/doc";
 import { parseMap, type MapDoc } from "@gullymop/mapcore";
-import { BlobStore } from "./blobs";
+import { BlobStore, validTextureName } from "./blobs";
+
+/** Transactions where the server puts bad texture entries right. */
+const GUARD_ORIGIN = "texture-guard";
 import type { ServerConfig } from "./config";
 import { hashPassword, hashToken, newToken, verifyPassword, type Role } from "./security";
 
@@ -148,6 +152,8 @@ export class Room {
   readonly conns = new Map<WebSocket, ConnInfo>();
   /** When the last connection left, while the document is still loaded. */
   emptySince: number | null = null;
+  /** Texture files this room may point at: its uploads, its manifest, its checkpoints. */
+  readonly knownHashes = new Set<string>();
 
   constructor(
     public meta: RoomMeta,
@@ -317,6 +323,9 @@ export class RoomManager {
   }
 
   private attach(room: Room, doc: Y.Doc): void {
+    for (const e of textureManifest(doc).values()) room.knownHashes.add(e.hash);
+    for (const cp of room.meta.checkpoints ?? []) for (const h of cp.hashes) room.knownHashes.add(h);
+    this.guardTextures(room, doc);
     doc.on("update", (_update: Uint8Array, origin: unknown) => {
       if (origin === "load") return;
       room.meta.lastActivity = Date.now();
@@ -336,6 +345,40 @@ export class RoomManager {
     }, 1500);
     timer.unref();
     this.saveTimers.set(room.meta.id, timer);
+  }
+
+  /**
+   * The texture list lives in the shared document, so editors can write it.
+   * Entries that arrive from clients are kept only if they point at a file this
+   * room knows about, with its real size; anything else is put back (or removed).
+   */
+  private guardTextures(room: Room, doc: Y.Doc): void {
+    const map = doc.getMap<TextureEntry>("textures");
+    map.observe((event, tr) => {
+      if (tr.origin === TEXTURE_ORIGIN || tr.origin === "load" || tr.origin === INIT_ORIGIN || tr.origin === GUARD_ORIGIN) return;
+      const fixes: Array<[string, TextureEntry | undefined]> = [];
+      for (const [name, change] of event.changes.keys) {
+        if (change.action === "delete") continue;
+        const e = map.get(name);
+        const old = change.action === "update" ? (change.oldValue as TextureEntry | undefined) : undefined;
+        if (!this.validEntry(room, name, e)) fixes.push([name, old && this.validEntry(room, name, old) ? old : undefined]);
+      }
+      if (fixes.length === 0) return;
+      doc.transact(() => {
+        for (const [name, back] of fixes) {
+          if (back) map.set(name, back);
+          else map.delete(name);
+        }
+      }, GUARD_ORIGIN);
+    });
+  }
+
+  private validEntry(room: Room, name: string, e: unknown): boolean {
+    if (!validTextureName(name) || typeof e !== "object" || e === null) return false;
+    const { hash, ext, bytes, by, at } = e as Record<string, unknown>;
+    if (typeof hash !== "string" || typeof ext !== "string" || typeof bytes !== "number" || typeof by !== "string" || typeof at !== "number") return false;
+    if (!room.knownHashes.has(hash) || by.length > 64) return false;
+    return this.blobs.size(hash, ext) === bytes;
   }
 
   private writeAtomic(path: string, data: string | Uint8Array): void {

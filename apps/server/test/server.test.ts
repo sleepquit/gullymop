@@ -523,6 +523,37 @@ describe("texture uploads", () => {
     expect((await download(room.id, tk, second.body.hash)).status).toBe(200);
   });
 
+  it("refuses images that are too large or damaged", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const huge = Buffer.from(PNG);
+    huge.writeUInt32BE(5000, 16); // IHDR width
+    expect((await upload(room.id, tk, "huge", huge)).status).toBe(413);
+    const broken = Buffer.from(PNG.subarray(0, 12));
+    expect((await upload(room.id, tk, "broken", broken)).status).toBe(415);
+  });
+
+  it("puts right texture entries that editors forge in the shared document", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const up = await upload(room.id, tk, "wall", PNG);
+    const peer = await connected(room.id);
+    const textures = peer.doc.getMap("textures");
+    const live = server.manager.get(room.id)!.doc.getMap("textures");
+    const good = textures.get("wall") as any;
+    // A name pointing at an unknown file is removed.
+    textures.set("fake", { hash: "a".repeat(64), ext: "png", bytes: 10, by: "x", at: 1 });
+    // A real file with a made-up size (to dodge the room's quota) is put back.
+    textures.set("wall", { ...good, bytes: 0 });
+    // Pointing another name at a file this room already has is fine.
+    textures.set("copy", { ...good });
+    await waitFor(() => live.has("copy"));
+    await waitFor(() => !textures.has("fake") && (textures.get("wall") as any)?.bytes === up.body.bytes);
+    expect(live.has("fake")).toBe(false);
+    expect((live.get("wall") as any).bytes).toBe(up.body.bytes);
+    expect((live.get("copy") as any).hash).toBe(up.body.hash);
+  });
+
   it("keeps the textures of rooms that are not loaded", async () => {
     const { room } = await createRoom();
     const tk = await ticket(room.id);
