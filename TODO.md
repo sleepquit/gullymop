@@ -41,8 +41,8 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 - Soft claims cover moving and extruding; tools (vertex, clip, ...) and
   keyboard moves are still last writer wins.
 - History: "revert by person", timeline overlay.
-- Export bundles (map + textures + config) and an "unexported changes" warning
-  on leaving.
+- A warning before a room expires with work nobody downloaded (rooms keep
+  the map server-side, so leaving needs no warning).
 
 ## Safety and moderation (before an open public instance)
 

@@ -115,6 +115,7 @@ const list: Action[] = [
   { id: "file.openFiles", label: "Open Map or Files…", keys: ["Ctrl+O"], run: () => ui.openFiles() },
   { id: "file.demo", label: "Open Demo Map", run: () => void C.loadDemo(), enabled: () => !inRoom() },
   { id: "file.download", label: "Download .map", keys: ["Ctrl+S"], run: () => C.exportMap(), enabled: hasDoc },
+  { id: "file.bundle", label: "Download Bundle (.zip)", run: () => void C.exportBundle(), enabled: hasDoc, hint: "The map with its textures and game files, in one .zip" },
   {
     id: "file.startRoom",
     label: "Start a Room with This Map",
@@ -351,7 +352,7 @@ export function showInfoTab(tab: S.InfoTab): void {
 export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
   {
     title: "File",
-    items: ["file.openFolder", "file.openFiles", "file.demo", "-", "file.download", "file.startRoom", "-", "file.loadLeak", "file.unloadPoints", "file.unloadPortals", "-", "file.preferences", "-", "file.lobby"],
+    items: ["file.openFolder", "file.openFiles", "file.demo", "-", "file.download", "file.bundle", "file.startRoom", "-", "file.loadLeak", "file.unloadPoints", "file.unloadPortals", "-", "file.preferences", "-", "file.lobby"],
   },
   {
     title: "Edit",

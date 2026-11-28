@@ -40,6 +40,7 @@ import { Session, type ChatMessage } from "../session";
 import { isLeakFile, loadLeakFile } from "./leaks";
 import { TextureLibrary } from "../textures";
 import { MapViewer, SELECTION_COLOR } from "../viewer";
+import { makeZip } from "../zip";
 import { VirtualFs, basename, dirname, entriesFromDataTransfer, expandPaks, joinPath, type VFile } from "../vfs";
 import { unionBounds } from "../views";
 import * as S from "./store";
@@ -752,6 +753,44 @@ export function exportMap(): void {
   }
   const local = S.selectedMap.value ? basename(S.selectedMap.value).replace(/\.map$/i, "") : S.publicView.value?.map.name ?? "map";
   download(`${fileSafe(local)}.map`, serializeMap(doc));
+}
+
+/**
+ * File › Download Bundle: one .zip with the map, the texture images it uses
+ * (the room's uploads, else your own files; WAD textures as PNG) and the game
+ * configuration and entity definitions you opened.
+ */
+export async function exportBundle(): Promise<void> {
+  const session = S.session.value;
+  const doc = session?.ready ? session.mapDoc() : S.publicView.value ? undefined : S.currentDoc.value;
+  if (!doc) {
+    S.notify("info", S.publicView.value ? "Public maps can be downloaded as a .map when their license allows." : "There is no map to download yet.");
+    return;
+  }
+  const name = fileSafe(session ? session.room.name : S.selectedMap.value ? basename(S.selectedMap.value).replace(/\.map$/i, "") : "map");
+  const entries: Array<{ name: string; data: Uint8Array }> = [{ name: `${name}/maps/${name}.map`, data: new TextEncoder().encode(serializeMap(doc)) }];
+  let missing = 0;
+  for (const tex of collectTextureNames(doc)) {
+    if (tex.startsWith("__")) continue;
+    const file = await textures.fileForBundle(tex);
+    if (!file) {
+      missing++;
+      continue;
+    }
+    const ext = /\.([A-Za-z0-9]+)$/.exec(file.name)?.[1]?.toLowerCase() ?? "png";
+    entries.push({ name: `${name}/textures/${tex}.${ext}`, data: new Uint8Array(await file.arrayBuffer()) });
+  }
+  for (const f of vfs.find(/(^|\/)(gameconfig\.cfg|[^/]+\.(fgd|def|ent))$/i)) {
+    const file = vfs.entries().find((e) => e.path === f)?.file;
+    if (file) entries.push({ name: `${name}/${basename(f)}`, data: new Uint8Array(await file.arrayBuffer()) });
+  }
+  const blob = new Blob([makeZip(entries) as Uint8Array<ArrayBuffer>], { type: "application/zip" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${name}.zip`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  S.logMessage("info", `Bundled the map with ${entries.length - 1} file${entries.length === 2 ? "" : "s"}${missing ? `; ${missing} texture${missing === 1 ? " was" : "s were"} not found` : ""}.`);
 }
 
 export function sendChat(text: string): boolean {

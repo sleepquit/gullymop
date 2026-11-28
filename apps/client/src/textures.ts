@@ -250,6 +250,19 @@ export class TextureLibrary {
     return this.lookup(name);
   }
 
+  /** The image for a texture as a file: the room's upload first, else your own (WADs as PNG). */
+  async fileForBundle(name: string): Promise<File | undefined> {
+    const remote = this.remoteFor(name);
+    if (remote && this.fetchRemote) {
+      try {
+        return new File([await this.fetchRemote(remote.hash)], `${name.split("/").pop()}.${remote.ext}`);
+      } catch {
+        // fall back to your own copy
+      }
+    }
+    return this.uploadableFileFor(name);
+  }
+
   /** Like localFileFor, but a texture from a WAD comes back as a PNG (so it can be uploaded). */
   async uploadableFileFor(name: string): Promise<File | undefined> {
     const file = this.lookup(name);

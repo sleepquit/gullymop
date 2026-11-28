@@ -167,7 +167,10 @@ volume. Esc cancels a drag, then the tool, then the selection.
 - Ctrl+D duplicates in place; Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste as
   `.map` text (between rooms, and to and from TrenchBroom); Ctrl+V pastes under
   the mouse, Ctrl+Alt+V at the original position; Delete removes; Ctrl+Z and
-  Ctrl+Shift+Z undo and redo only your own edits; Ctrl+S downloads the `.map`.
+  Ctrl+Shift+Z undo and redo only your own edits; Ctrl+S downloads the `.map`;
+  *File › Download Bundle* makes one `.zip` with the map, the texture images
+  it uses (WAD textures as PNG) and the game config and entity definitions
+  you opened.
 - *Faces and textures:* Shift + click selects faces in 3D (Ctrl adds; Shift +
   double click takes the whole brush). The Face tab's UV editor draws the face
   over its texture: drag to move the texture, Ctrl + drag to turn it (Shift
