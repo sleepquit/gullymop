@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
-import { ACTIONS, actionUsing, keysFor, resetAllKeys, setKeys, setTabSide, setToolbarAlign } from "../app/actions";
+import { ACTIONS, actionUsing, keysFor, resetAllKeys, setInfoPos, setKeys, setTabSide, setToolbarAlign, setToolbarPos } from "../app/actions";
 import * as S from "../app/store";
 import { eventKey, formatChord } from "../keymap";
 import { Check, Dialog, Tabs } from "./widgets";
@@ -47,6 +47,14 @@ function LayoutPage(): JSX.Element {
         <label class="check">
           <input type="radio" name="tb" checked={S.toolbarAlign.value === "left"} onChange={() => setToolbarAlign("left")} />
           Aligned left (TrenchBroom)
+        </label>
+        <label class="check">
+          <input type="radio" name="tbpos" checked={S.toolbarPos.value === "top"} onChange={() => setToolbarPos("top")} />
+          At the top (TrenchBroom)
+        </label>
+        <label class="check">
+          <input type="radio" name="tbpos" checked={S.toolbarPos.value === "bottom"} onChange={() => setToolbarPos("bottom")} />
+          At the bottom
         </label>
         <Check checked={S.showToolbar.value} onChange={(v) => setPref(S.showToolbar, "showToolbar", v)}>
           Show the toolbar
@@ -99,6 +107,14 @@ function LayoutPage(): JSX.Element {
         <Check checked={S.showInfo.value} onChange={(v) => setPref(S.showInfo, "showInfo", v)}>
           Show the info panel (chat, console, issues)
         </Check>
+        <label class="check">
+          <input type="radio" name="infopos" checked={S.infoPos.value === "bottom"} onChange={() => setInfoPos("bottom")} />
+          Info panel below the views (TrenchBroom)
+        </label>
+        <label class="check">
+          <input type="radio" name="infopos" checked={S.infoPos.value === "top"} onChange={() => setInfoPos("top")} />
+          Info panel above the views
+        </label>
       </div>
     </>
   );

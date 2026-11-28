@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { action, setToolbarAlign } from "../app/actions";
+import { action, setToolbarAlign, setToolbarPos } from "../app/actions";
 import { setTool } from "../app/tools";
 import { openContextMenu } from "./ContextMenu";
 import { exportMap } from "../app/controller";
@@ -54,13 +54,16 @@ export function Toolbar(): JSX.Element {
   const align = S.toolbarAlign.value;
   return (
     <div
-      class={`toolbar ${align}`}
+      class={`toolbar ${align} at-${S.toolbarPos.value}`}
       role="toolbar"
       aria-label="Tools"
       onContextMenu={(e) =>
         openContextMenu(e, [
           { label: "Center the toolbar", checked: align === "center", run: () => setToolbarAlign("center") },
           { label: "Align left (TrenchBroom)", checked: align === "left", run: () => setToolbarAlign("left") },
+          { separator: true, label: "" },
+          { label: "Toolbar at the top", checked: S.toolbarPos.value === "top", run: () => setToolbarPos("top") },
+          { label: "Toolbar at the bottom", checked: S.toolbarPos.value === "bottom", run: () => setToolbarPos("bottom") },
         ])
       }
     >

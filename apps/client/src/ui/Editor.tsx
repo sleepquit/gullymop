@@ -39,7 +39,8 @@ export function Editor(): JSX.Element {
 
   const dragInspector = useCallback((d: number) => setInspectorWidth((w) => clamp(w - d, 240, 640)), []);
   const dragLeft = useCallback((d: number) => setLeftWidth((w) => clamp(w + d, 240, 640)), []);
-  const dragInfo = useCallback((d: number) => setInfoHeight((h) => clamp(h - d, 90, 520)), []);
+  // The divider sits on the views' side of the panel, so dragging toward the panel shrinks it.
+  const dragInfo = useCallback((d: number) => setInfoHeight((h) => clamp(h + (S.infoPos.value === "top" ? d : -d), 90, 520)), []);
 
   const roomName = S.roomInfo.value?.name;
   const title = roomName ? `Gullymop — room “${roomName}”` : S.mapLabel.value ? `Gullymop — ${S.mapLabel.value}` : "Gullymop";
@@ -59,7 +60,7 @@ export function Editor(): JSX.Element {
   ].join(" ");
 
   return (
-    <div class="editor">
+    <div class="editor" style={{ gridTemplateRows: S.toolbarPos.value === "top" ? "auto auto auto minmax(0, 1fr) auto" : "auto auto minmax(0, 1fr) auto auto" }}>
       <div class="titlebar">
         <button type="button" aria-label="Back to lobby" title="Back to lobby" onClick={backToLobby}>
           <span class="window-menu-glyph" />
@@ -82,19 +83,29 @@ export function Editor(): JSX.Element {
         </button>
       </div>
       <MenuBar />
-      {S.showToolbar.value ? <Toolbar /> : <div />}
+      {S.toolbarPos.value === "top" ? S.showToolbar.value ? <Toolbar /> : <div /> : null}
       <div class="workspace" style={{ gridTemplateColumns: columns }}>
         {hasLeft ? <Dock side="left" /> : null}
         {hasLeft ? <Splitter direction="v" onDrag={dragLeft} label="Resize left dock" /> : null}
-        <div class="viewcol" style={{ gridTemplateRows: showInfo ? `auto minmax(0, 1fr) 6px ${infoHeight}px` : "auto minmax(0, 1fr)" }}>
-          <InfoBar />
-          <ViewArea />
-          {showInfo ? <Splitter direction="h" onDrag={dragInfo} label="Resize info panel" /> : null}
-          {showInfo ? <InfoPanel /> : null}
-        </div>
+        {S.infoPos.value === "bottom" ? (
+          <div class="viewcol" style={{ gridTemplateRows: showInfo ? `auto minmax(0, 1fr) 6px ${infoHeight}px` : "auto minmax(0, 1fr)" }}>
+            <InfoBar />
+            <ViewArea />
+            {showInfo ? <Splitter direction="h" onDrag={dragInfo} label="Resize info panel" /> : null}
+            {showInfo ? <InfoPanel /> : null}
+          </div>
+        ) : (
+          <div class="viewcol" style={{ gridTemplateRows: showInfo ? `${infoHeight}px 6px auto minmax(0, 1fr)` : "auto minmax(0, 1fr)" }}>
+            {showInfo ? <InfoPanel /> : null}
+            {showInfo ? <Splitter direction="h" onDrag={dragInfo} label="Resize info panel" /> : null}
+            <InfoBar />
+            <ViewArea />
+          </div>
+        )}
         {hasRight ? <Splitter direction="v" onDrag={dragInspector} label="Resize inspector" /> : null}
         {hasRight ? <Dock side="right" /> : null}
       </div>
+      {S.toolbarPos.value === "bottom" ? S.showToolbar.value ? <Toolbar /> : <div /> : null}
       <StatusBar />
 
       <input

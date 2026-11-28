@@ -296,6 +296,16 @@ export function setTabSide(tab: S.InspectorTab, side: S.DockSide): void {
   if (!remaining.includes(other.value) && remaining[0]) other.value = remaining[0];
 }
 
+export function setToolbarPos(pos: "top" | "bottom"): void {
+  S.toolbarPos.value = pos;
+  S.persist("toolbarPos", pos);
+}
+
+export function setInfoPos(pos: "top" | "bottom"): void {
+  S.infoPos.value = pos;
+  S.persist("infoPos", pos);
+}
+
 export function setToolbarAlign(align: "center" | "left"): void {
   S.toolbarAlign.value = align;
   S.persist("toolbarAlign", align);

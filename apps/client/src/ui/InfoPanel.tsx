@@ -1,6 +1,7 @@
 import type { JSX, RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { showInfoTab } from "../app/actions";
+import { setInfoPos, showInfoTab } from "../app/actions";
+import { openContextMenu } from "./ContextMenu";
 import { sendChat, viewer } from "../app/controller";
 import * as S from "../app/store";
 import { colorFor } from "../session";
@@ -12,7 +13,17 @@ export function InfoPanel(): JSX.Element {
   const tab = !inRoom && S.infoTab.value === "chat" ? "console" : S.infoTab.value;
   const problems = S.built.value?.problems ?? [];
   return (
-    <div class="dock" style={{ height: "100%" }}>
+    <div
+      class="dock"
+      style={{ height: "100%" }}
+      onContextMenu={(e) => {
+        if (!(e.target as HTMLElement).closest(".tabs")) return;
+        openContextMenu(e, [
+          { label: "Panel below the views (TrenchBroom)", checked: S.infoPos.value === "bottom", run: () => setInfoPos("bottom") },
+          { label: "Panel above the views", checked: S.infoPos.value === "top", run: () => setInfoPos("top") },
+        ]);
+      }}
+    >
       <Tabs
         label="Info panel"
         value={tab}

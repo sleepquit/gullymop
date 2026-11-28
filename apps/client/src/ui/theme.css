@@ -1349,3 +1349,11 @@ select.field {
 .layer-list .check {
   gap: 0;
 }
+
+.toolbar.at-bottom {
+  margin-top: 4px;
+}
+
+.viewcol > .dock:first-child {
+  margin-top: 4px;
+}

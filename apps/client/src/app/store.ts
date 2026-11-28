@@ -127,6 +127,10 @@ export const tabSide = signal<Record<InspectorTab, DockSide>>({
 });
 /** Gullymop's own spin: the toolbar is centered unless the user wants TrenchBroom's left alignment. */
 export const toolbarAlign = signal<"center" | "left">(stored("toolbarAlign", "center"));
+/** Toolbar above the views (TrenchBroom) or below them. */
+export const toolbarPos = signal<"top" | "bottom">(stored("toolbarPos", "top"));
+/** Info panel (chat, console, issues) below the views (TrenchBroom) or above them. */
+export const infoPos = signal<"top" | "bottom">(stored("infoPos", "bottom"));
 
 // ---- mouse and camera preferences --------------------------------------------
 export const lookSensitivity = signal<number>(stored("lookSensitivity", 1));
