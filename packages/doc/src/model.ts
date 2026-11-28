@@ -11,13 +11,19 @@ import type { Brush, Entity, Face, MapDoc, MapFormat, Primitive, Vec3 } from "@g
  *                               propOrder:  Y.Array key order, for writing back
  *                               primitives: Y.Array primitive ids in order }
  *   primitives      Y.Map     id -> Y.Map, either
- *                               brush:  { kind, geometry, faces }
+ *                               brush:  { kind, geometry, faces, textures }
  *                               opaque: { kind, raw }
  *
  * A brush's `geometry` (the face planes) is ONE value, so concurrent geometry
  * edits never produce a half-merged, invalid solid: last writer wins. Face
- * appearance lives in `faces`, one Y.Map per face id with a register per field
- * (texture, uv, rotation, scale), so a retexture and a move both survive.
+ * appearance is two maps keyed by face id: `textures` (the texture name) and
+ * `faces` (one plain value with uv, rotation, scale and surface), so a
+ * retexture and a move or turn (which realigns textures) both survive, as do
+ * edits to different faces. Two people realigning the same face at the same
+ * instant: the later alignment wins whole. (Rooms made before this used one
+ * Y.Map per face with a register per field and no `textures` map; those are
+ * still read and edited field by field.) This takes about 16 KB of server
+ * memory a brush instead of 26.
  *
  * Values stored in the document are cloned on the way in and out, so callers
  * can never mutate shared state by accident.
@@ -64,15 +70,69 @@ const clone = <T>(v: T): T => structuredClone(v);
 // Writing
 // ---------------------------------------------------------------------------
 
-export function writeFace(face: Face): Y.Map<unknown> {
-  const m = new Y.Map<unknown>();
-  m.set("texture", face.texture);
-  m.set("uv", clone(face.uv));
-  m.set("rotation", face.rotation);
-  m.set("scaleX", face.scaleX);
-  m.set("scaleY", face.scaleY);
-  if (face.surface) m.set("surface", clone(face.surface));
-  return m;
+/** Everything about a face's look but its texture: stored as one plain value. */
+export type FaceAlign = Pick<Face, "uv" | "rotation" | "scaleX" | "scaleY"> & { surface?: Face["surface"] };
+
+/** The fields of a face that can change without changing the brush's shape. */
+export type FaceData = FaceAlign & { texture: string };
+
+/** A face's entry in a brush's `faces` map: its alignment, or a Y.Map of every field (rooms made before compact faces). */
+export type StoredFace = FaceAlign | Y.Map<unknown>;
+
+export function writeAlign(face: Face): FaceAlign {
+  const d: FaceAlign = { uv: clone(face.uv), rotation: face.rotation, scaleX: face.scaleX, scaleY: face.scaleY };
+  if (face.surface) d.surface = clone(face.surface);
+  return d;
+}
+
+/** Adds a new face to a brush's maps. */
+export function writeFace(prim: Y.Map<unknown>, face: Face): void {
+  (prim.get("faces") as Y.Map<StoredFace>).set(face.id, writeAlign(face));
+  textureMap(prim).set(face.id, face.texture);
+}
+
+function textureMap(prim: Y.Map<unknown>): Y.Map<string> {
+  let t = prim.get("textures") as Y.Map<string> | undefined;
+  if (!t) prim.set("textures", (t = new Y.Map<string>()));
+  return t;
+}
+
+/** One field of a face, whichever way it is stored. */
+export function faceField(prim: Y.Map<unknown>, id: string, key: keyof FaceData): unknown {
+  const stored = (prim.get("faces") as Y.Map<StoredFace> | undefined)?.get(id);
+  if (stored instanceof Y.Map) return stored.get(key);
+  if (key === "texture") return (prim.get("textures") as Y.Map<string> | undefined)?.get(id);
+  return stored ? (stored as Record<string, unknown>)[key] : undefined;
+}
+
+/**
+ * Changes fields of a face, writing only what differs. The texture and the
+ * alignment are stored apart, so a retexture and a move (which realigns the
+ * texture) by two people at once both survive. Old-style faces change field
+ * by field.
+ */
+export function patchFace(prim: Y.Map<unknown>, id: string, change: Partial<FaceData>): void {
+  const faces = prim.get("faces") as Y.Map<StoredFace> | undefined;
+  const stored = faces?.get(id);
+  if (!faces || !stored) return;
+  const changed = Object.entries(change).filter(([k, v]) => v !== undefined && JSON.stringify(faceField(prim, id, k as keyof FaceData)) !== JSON.stringify(v));
+  if (changed.length === 0) return;
+  if (stored instanceof Y.Map) {
+    for (const [k, v] of changed) stored.set(k, clone(v));
+    return;
+  }
+  let align: Record<string, unknown> | undefined;
+  for (const [k, v] of changed) {
+    if (k === "texture") textureMap(prim).set(id, v as string);
+    else (align ??= { ...stored })[k] = clone(v);
+  }
+  if (align) faces.set(id, align as FaceAlign);
+}
+
+/** Removes a face from a brush's maps. */
+export function deleteFace(prim: Y.Map<unknown>, id: string): void {
+  (prim.get("faces") as Y.Map<StoredFace> | undefined)?.delete(id);
+  (prim.get("textures") as Y.Map<string> | undefined)?.delete(id);
 }
 
 export function geometryOf(brush: Brush): Geometry {
@@ -90,9 +150,14 @@ export function writePrimitive(prim: Primitive): Y.Map<unknown> {
   }
   m.set("kind", "brush");
   m.set("geometry", geometryOf(prim));
-  const faces = new Y.Map<Y.Map<unknown>>();
-  for (const f of prim.faces) faces.set(f.id, writeFace(f));
+  const faces = new Y.Map<StoredFace>();
+  const textures = new Y.Map<string>();
+  for (const f of prim.faces) {
+    faces.set(f.id, writeAlign(f));
+    textures.set(f.id, f.texture);
+  }
   m.set("faces", faces);
+  m.set("textures", textures);
   return m;
 }
 
@@ -149,22 +214,21 @@ export function readPrimitive(m: Y.Map<unknown>, id: string, format: MapFormat):
   }
   const geometry = m.get("geometry") as Geometry | undefined;
   if (!geometry) return undefined;
-  const faceMaps = m.get("faces") as Y.Map<Y.Map<unknown>> | undefined;
+
   const faces: Face[] = [];
   for (const faceId of geometry.order) {
     const points = geometry.points[faceId];
     if (!points) continue;
-    const fm = faceMaps?.get(faceId);
     const face: Face = {
       id: faceId,
       points: clone(points),
-      texture: (fm?.get("texture") as string | undefined) ?? "__TB_empty",
-      uv: clone((fm?.get("uv") as Face["uv"] | undefined) ?? defaultUv(format)),
-      rotation: (fm?.get("rotation") as number | undefined) ?? 0,
-      scaleX: (fm?.get("scaleX") as number | undefined) ?? 1,
-      scaleY: (fm?.get("scaleY") as number | undefined) ?? 1,
+      texture: (faceField(m, faceId, "texture") as string | undefined) ?? "__TB_empty",
+      uv: clone((faceField(m, faceId, "uv") as Face["uv"] | undefined) ?? defaultUv(format)),
+      rotation: (faceField(m, faceId, "rotation") as number | undefined) ?? 0,
+      scaleX: (faceField(m, faceId, "scaleX") as number | undefined) ?? 1,
+      scaleY: (faceField(m, faceId, "scaleY") as number | undefined) ?? 1,
     };
-    const surface = fm?.get("surface") as Face["surface"] | undefined;
+    const surface = faceField(m, faceId, "surface") as Face["surface"] | undefined;
     if (surface) face.surface = clone(surface);
     faces.push(face);
   }

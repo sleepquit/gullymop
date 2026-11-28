@@ -509,3 +509,61 @@ describe("MapDocReader", () => {
     expect(Object.isFrozen(prims[1]!)).toBe(true);
   });
 });
+
+describe("compact faces", () => {
+  async function load() {
+    const api = await import("../src/index");
+    const { parseMap } = await import("@gullymop/mapcore");
+    const text = readFileSync(join(__dirname, "../../mapcore/test/fixtures/valve-layers.map"), "utf8");
+    const doc = new Y.Doc();
+    api.initDocFromMap(doc, parseMap(text));
+    const brush = api.toMapDoc(doc).entities.flatMap((e) => e.primitives).find((p) => p.kind === "brush") as Brush;
+    return { api, doc, brush };
+  }
+
+  it("stores one plain value per face", async () => {
+    const { doc, brush } = await load();
+    const faces = doc.getMap<Y.Map<unknown>>("primitives").get(brush.id)!.get("faces") as Y.Map<unknown>;
+    expect(faces.get(brush.faces[0]!.id)).not.toBeInstanceOf(Y.Map);
+  });
+
+  it("merges retextures of different faces of one brush", async () => {
+    const { api, doc, brush } = await load();
+    const a = new Y.Doc();
+    const b = new Y.Doc();
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(doc));
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(doc));
+    api.setTexture(a, brush.id, "alpha", [brush.faces[0]!.id]);
+    api.setTexture(b, brush.id, "beta", [brush.faces[1]!.id]);
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    for (const d of [a, b]) {
+      const got = api.toMapDoc(d).entities.flatMap((e) => e.primitives).find((p) => p.id === brush.id) as Brush;
+      expect(got.faces.slice(0, 2).map((f) => f.texture)).toEqual(["alpha", "beta"]);
+    }
+  });
+
+  it("still reads and edits faces stored the old way (a Y.Map per face)", async () => {
+    const { api, doc, brush } = await load();
+    const faces = doc.getMap<Y.Map<unknown>>("primitives").get(brush.id)!.get("faces") as Y.Map<unknown>;
+    doc.transact(() => {
+      for (const f of brush.faces) {
+        const m = new Y.Map<unknown>();
+        m.set("texture", f.texture);
+        m.set("uv", structuredClone(f.uv));
+        m.set("rotation", f.rotation);
+        m.set("scaleX", f.scaleX);
+        m.set("scaleY", f.scaleY);
+        faces.set(f.id, m);
+      }
+    });
+    api.setTexture(doc, brush.id, "legacy", [brush.faces[2]!.id]);
+    api.setFaces(doc, new Map([[brush.id, new Map([[brush.faces[3]!.id, { rotation: 45 }]])]]));
+    const got = api.toMapDoc(doc).entities.flatMap((e) => e.primitives).find((p) => p.id === brush.id) as Brush;
+    expect(got.faces[2]!.texture).toBe("legacy");
+    expect(got.faces[3]!.rotation).toBe(45);
+    expect(faces.get(brush.faces[2]!.id)).toBeInstanceOf(Y.Map);
+    // Unchanged faces read back as they were.
+    expect(got.faces[0]).toEqual(brush.faces[0]);
+  });
+});

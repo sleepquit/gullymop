@@ -47,11 +47,14 @@ Done: admins can feature public maps (listed first, with a badge). Idea: tags.
 
 Done: the scene is batched by layer, texture and 1024-unit region, and each
 batch is fingerprinted by the (unchanged, frozen) brush objects in it, so an
-edit refills and re-uploads only the batches it touched. An edit on a
+edit refills and re-uploads only the batches it touched; brushes take
+about 15 KB of server memory instead of 26. An edit on a
 10,000-brush map now rebuilds in about 40 ms (software GL; it was 90 ms).
 Still open:
 
-- A smaller in-memory form for big maps on the server (about 27 KB per brush in Yjs today).
+- Server memory is about 15 KB a brush in Yjs (was 26; textures and
+  alignment are now one value each per face). Going lower would mean
+  storing whole brushes as single values, losing per-face merging.
 - A test with several editors on a large map.
 
 ## Format and compatibility

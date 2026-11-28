@@ -13,7 +13,10 @@ import {
   LOCAL_ORIGIN,
   docFormat,
   geometryOf,
+  deleteFace,
   writeFace,
+  patchFace,
+  type StoredFace,
   readEntity,
   readPrimitive,
   roots,
@@ -66,10 +69,8 @@ function moveBrushInTransaction(doc: Y.Doc, r: Roots, id: string, delta: Vec3, l
   const moved = translateBrush(brush, delta, lock);
   m.set("geometry", geometryOf(moved));
   if (!lock) return;
-  const faces = m.get("faces") as Y.Map<Y.Map<unknown>> | undefined;
   moved.faces.forEach((face, i) => {
-    const fm = faces?.get(face.id);
-    if (fm && JSON.stringify(face.uv) !== JSON.stringify(brush.faces[i]!.uv)) fm.set("uv", structuredClone(face.uv));
+    if (JSON.stringify(face.uv) !== JSON.stringify(brush.faces[i]!.uv)) patchFace(m, face.id, { uv: face.uv });
   });
 }
 
@@ -137,10 +138,11 @@ export function setTexture(
 ): void {
   const r = roots(doc);
   doc.transact(() => {
-    const faces = r.primitives.get(brushId)?.get("faces") as Y.Map<Y.Map<unknown>> | undefined;
-    if (!faces) return;
-    for (const [id, fm] of faces) {
-      if (!faceIds || faceIds.includes(id)) fm.set("texture", texture);
+    const m = r.primitives.get(brushId);
+    const faces = m?.get("faces") as Y.Map<StoredFace> | undefined;
+    if (!m || !faces) return;
+    for (const id of [...faces.keys()]) {
+      if (!faceIds || faceIds.includes(id)) patchFace(m, id, { texture });
     }
   }, originOf(options));
 }
@@ -158,22 +160,14 @@ export function addBrush(doc: Y.Doc, entityId: string, brush: Brush, options?: O
 /** Face fields that can change without touching the brush's shape. */
 export type FaceChange = Partial<Pick<Face, "texture" | "uv" | "rotation" | "scaleX" | "scaleY" | "surface">>;
 
-/** Changes texturing of single faces: one map per brush id, then face id. Each field merges on its own. */
+/** Changes texturing of single faces: one map per brush id, then face id. Only fields that differ are written. */
 export function setFaces(doc: Y.Doc, changes: Map<string, Map<string, FaceChange>>, options?: OpOptions): void {
   const r = roots(doc);
   doc.transact(() => {
     for (const [brushId, perFace] of changes) {
-      const faces = r.primitives.get(brushId)?.get("faces") as Y.Map<Y.Map<unknown>> | undefined;
-      if (!faces) continue;
-      for (const [faceId, change] of perFace) {
-        const fm = faces.get(faceId);
-        if (!fm) continue;
-        for (const [k, v] of Object.entries(change)) {
-          if (v === undefined) continue;
-          const old = fm.get(k);
-          if (JSON.stringify(old) !== JSON.stringify(v)) fm.set(k, structuredClone(v));
-        }
-      }
+      const m = r.primitives.get(brushId);
+      if (!m) continue;
+      for (const [faceId, change] of perFace) patchFace(m, faceId, change);
     }
   }, originOf(options));
 }
@@ -190,23 +184,19 @@ export function replaceBrushes(doc: Y.Doc, brushes: Brush[], options?: OpOptions
       const m = r.primitives.get(brush.id);
       if (!m) continue;
       m.set("geometry", geometryOf(brush));
-      let faces = m.get("faces") as Y.Map<Y.Map<unknown>> | undefined;
+      let faces = m.get("faces") as Y.Map<StoredFace> | undefined;
       if (!faces) {
         faces = new Y.Map();
         m.set("faces", faces);
       }
       const keep = new Set(brush.faces.map((f) => f.id));
-      for (const id of [...faces.keys()]) if (!keep.has(id)) faces.delete(id);
+      for (const id of [...faces.keys()]) if (!keep.has(id)) deleteFace(m, id);
       for (const f of brush.faces) {
-        const fm = faces.get(f.id);
-        if (!fm) {
-          faces.set(f.id, writeFace(f));
+        if (!faces.has(f.id)) {
+          writeFace(m, f);
           continue;
         }
-        const fields: FaceChange = { texture: f.texture, uv: f.uv, rotation: f.rotation, scaleX: f.scaleX, scaleY: f.scaleY, ...(f.surface ? { surface: f.surface } : {}) };
-        for (const [k, v] of Object.entries(fields)) {
-          if (JSON.stringify(fm.get(k)) !== JSON.stringify(v)) fm.set(k, structuredClone(v));
-        }
+        patchFace(m, f.id, { texture: f.texture, uv: f.uv, rotation: f.rotation, scaleX: f.scaleX, scaleY: f.scaleY, ...(f.surface ? { surface: f.surface } : {}) });
       }
     }
   }, originOf(options));

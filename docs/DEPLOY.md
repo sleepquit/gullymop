@@ -122,10 +122,12 @@ four editors per room each moving a brush and their cursor four times a second:
 | Busy rooms | Map size | Server memory (RSS) |
 |---|---|---|
 | 0 (30 stored) | – | 67 MB |
-| 10 | 1,500 brushes each | about 650–720 MB |
+| 10 | 1,500 brushes each | about 490 MB on joining, 730 MB after 40 s of nonstop edits |
 
-That is roughly 60–70 MB per busy room with a large map (the shared map plus
-the plain copy kept for *Recently deleted*); the starter room is a few MB.
+That is roughly 45–70 MB per busy room with a large map (the shared map plus
+the plain copy kept for *Recently deleted*; the shared map takes about 15 KB
+a brush); the starter room is a few MB. Memory grows while people edit (the
+map keeps its edit history) and is freed when the room empties.
 Rooms nobody is in are dropped from memory, so stored rooms cost nothing.
 A 1 GB VPS comfortably holds about ten busy rooms with large maps, or many
 more with small ones. Node keeps memory it has freed for
