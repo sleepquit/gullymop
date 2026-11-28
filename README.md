@@ -219,6 +219,8 @@ button at the right of the title bar) the TrenchBroom keys work as well.
 marker and name in the 2D views; their selections are outlined in their color
 (never red, which is yours). The Room tab lists who is here.
 - **Chat:** in the info panel, per room; the last 200 messages are kept with the room.
+  *Share view* and *Share selection* post buttons that take others to your 3D
+  view or select what you had selected.
 - **Export:** *Download .map* saves the current map. Rooms are temporary, so do
   this often.
 

@@ -1,3 +1,4 @@
+import * as Chips from "../app/chatchips";
 import type { JSX, RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { setInfoPos, showInfoTab } from "../app/actions";
@@ -102,6 +103,27 @@ function Issues(): JSX.Element {
   );
 }
 
+/** Chat text with shared views and selections as buttons. */
+function ChatText(props: { text: string }): JSX.Element {
+  return (
+    <>
+      {Chips.parseChatText(props.text).map((p) =>
+        "text" in p ? (
+          p.text
+        ) : "view" in p ? (
+          <button type="button" class="btn small chip" title="Go to this view" onClick={() => Chips.goToView(p.view)}>
+            ◎ view
+          </button>
+        ) : (
+          <button type="button" class="btn small chip" title="Select these" onClick={() => Chips.selectShared(p.select)}>
+            ▣ {p.select.length} object{p.select.length === 1 ? "" : "s"}
+          </button>
+        ),
+      )}
+    </>
+  );
+}
+
 function Chat(): JSX.Element {
   const messages = S.chat.value;
   const ref = useStickToBottom(messages.length);
@@ -120,7 +142,7 @@ function Chat(): JSX.Element {
               <span class="who" style={{ color: m.clientId ? darken(colorFor(m.clientId)) : undefined }}>
                 {m.name}
               </span>
-              {m.text}
+              <ChatText text={m.text} />
             </li>
           ))}
         </ul>
@@ -132,6 +154,12 @@ function Chat(): JSX.Element {
             if (t && sendChat(t)) setText("");
           }}
         >
+          <button type="button" class="btn small" title="Post a button that takes others to your 3D view" onClick={() => Chips.shareView()}>
+            Share view
+          </button>
+          <button type="button" class="btn small" title="Post a button that selects what you have selected" onClick={() => Chips.shareSelection()}>
+            Share selection
+          </button>
           <label class="row" style={{ flex: 1 }}>
             Say
             <input class="field" style={{ flex: 1 }} maxLength={500} placeholder="Message the room…" autocomplete="off" value={text} onInput={(e) => setText((e.currentTarget as HTMLInputElement).value)} />

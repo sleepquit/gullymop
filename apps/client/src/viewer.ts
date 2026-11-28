@@ -1282,6 +1282,17 @@ export class MapViewer {
     this.center2d = [...pos];
   }
 
+  /** Where the 3D camera is and which way it looks (yaw and pitch in radians). */
+  getView(): { pos: Vec3; yaw: number; pitch: number } {
+    return { pos: this.cameraPosition(), yaw: this.yaw, pitch: this.pitch };
+  }
+
+  setView(v: { pos: Vec3; yaw: number; pitch: number }): void {
+    this.yaw = v.yaw;
+    this.pitch = Math.max(-1.55, Math.min(1.55, v.pitch));
+    this.moveCameraTo(v.pos);
+  }
+
   /** Turns the 3D camera to look at `target`. */
   lookToward(target: Vec3): void {
     const p = this.camera3d.position;

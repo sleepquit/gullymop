@@ -1357,3 +1357,10 @@ select.field {
 .viewcol > .dock:first-child {
   margin-top: 4px;
 }
+
+/* Shared views and selections in chat. */
+.chat-log .chip {
+  margin: 0 4px;
+  padding: 0 6px;
+  vertical-align: baseline;
+}
