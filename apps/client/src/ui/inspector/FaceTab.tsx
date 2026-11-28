@@ -1,3 +1,4 @@
+import { UVEditor } from "./UVEditor";
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { textures } from "../../app/controller";
@@ -126,6 +127,7 @@ function AttributeEditor(): JSX.Element | null {
           {texture ?? "multi"}
         </span>
       </div>
+      <UVEditor />
       <div class="attrs">
         <AttrField label="X offset" field="offsetX" value={pick("offsetX")} disabled={locked} />
         <AttrField label="Y offset" field="offsetY" value={pick("offsetY")} disabled={locked} />

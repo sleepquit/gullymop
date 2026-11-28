@@ -169,7 +169,10 @@ volume. Esc cancels a drag, then the tool, then the selection.
   the mouse, Ctrl+Alt+V at the original position; Delete removes; Ctrl+Z and
   Ctrl+Shift+Z undo and redo only your own edits; Ctrl+S downloads the `.map`.
 - *Faces and textures:* Shift + click selects faces in 3D (Ctrl adds; Shift +
-  double click takes the whole brush). The Face tab edits offset, scale and
+  double click takes the whole brush). The Face tab's UV editor draws the face
+  over its texture: drag to move the texture, Ctrl + drag to turn it (Shift
+  snaps 15°), Alt + drag to scale it, and the Justify buttons line an edge (or
+  the center) up with a tile. Below it the Face tab edits offset, scale and
   angle (spin buttons use TrenchBroom's steps; mixed values show "multi"), with
   Reset (Shift+R), Face align (Alt+Shift+R), Fit and Flip. With faces selected,
   arrows move textures and Page Up/Down turn them (Shift coarse, Ctrl fine),

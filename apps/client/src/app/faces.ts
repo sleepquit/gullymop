@@ -1,5 +1,6 @@
 import { LOCAL_ORIGIN, setFaces, type FaceChange } from "@gullymop/doc";
 import {
+  faceTexCoords,
   faceAttributes,
   facePolygons,
   fitTexture,
@@ -159,4 +160,68 @@ export function transferTo(brushId: string, faceId: string, textureOnly: boolean
 
 export function hasFaceSelection(): boolean {
   return S.faceSelection.value.size > 0;
+}
+
+// ---- UV editor support --------------------------------------------------------------------
+
+/** The target faces as they were when a UV drag began. */
+export type FaceSnapshot = TargetFace[];
+
+export function beginFaceDrag(): FaceSnapshot | null {
+  const session = S.session.value;
+  if (!session || !editable()) return null;
+  const targets = targetFaces();
+  if (targets.length === 0) return null;
+  session.undo.stopCapturing();
+  session.undo.captureTimeout = 3_600_000;
+  return targets;
+}
+
+/** Applies a change worked out from each face's starting attributes. */
+export function applyFaceDrag(snapshot: FaceSnapshot, change: (attrs: FaceAttributes, t: TargetFace) => Partial<FaceAttributes>): void {
+  writeFaces(snapshot.map((t) => ({ brushId: t.brushId, face: withAttributes(t.face, change(faceAttributes(t.face), t)) })));
+}
+
+export function endFaceDrag(cancel: boolean): void {
+  const session = S.session.value;
+  if (!session) return;
+  if (cancel) session.undo.undo();
+  session.undo.stopCapturing();
+  session.undo.captureTimeout = 400;
+}
+
+/** A face's corners in texels (s right, t down). */
+export function texelPolygon(t: TargetFace): Array<[number, number]> {
+  const size = textures.sizeOf(t.face.texture);
+  return t.polygon.map((p) => {
+    const [s, tt] = faceTexCoords(t.face, t.plane.normal, p, size);
+    return [s * size.width, tt * size.height];
+  });
+}
+
+/**
+ * TrenchBroom's justify buttons: shift each face's texture so the face's left,
+ * right, top or bottom edge (or its center) lines up with a tile boundary.
+ */
+export function justifyFaces(where: "left" | "right" | "top" | "bottom" | "center"): void {
+  mapFaces((t) => {
+    const size = textures.sizeOf(t.face.texture);
+    const pts = texelPolygon(t);
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    const a = faceAttributes(t.face);
+    const mod = (v: number, m: number) => ((v % m) + m) % m;
+    const shiftTo = (v: number, m: number) => (mod(v, m) > m / 2 ? m - mod(v, m) : -mod(v, m));
+    let dx = 0;
+    let dy = 0;
+    if (where === "left") dx = shiftTo(Math.min(...xs), size.width);
+    if (where === "right") dx = shiftTo(Math.max(...xs), size.width);
+    if (where === "top") dy = shiftTo(Math.min(...ys), size.height);
+    if (where === "bottom") dy = shiftTo(Math.max(...ys), size.height);
+    if (where === "center") {
+      dx = shiftTo((Math.min(...xs) + Math.max(...xs)) / 2 - size.width / 2, size.width);
+      dy = shiftTo((Math.min(...ys) + Math.max(...ys)) / 2 - size.height / 2, size.height);
+    }
+    return withAttributes(t.face, { offsetX: Math.round((a.offsetX + dx) * 1000) / 1000, offsetY: Math.round((a.offsetY + dy) * 1000) / 1000 });
+  });
 }
