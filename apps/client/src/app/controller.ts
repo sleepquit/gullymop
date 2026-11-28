@@ -9,6 +9,7 @@ import {
   type HistoryDiff,
 } from "@gullymop/doc";
 import {
+  convertMapFormat,
   describeDuplicateKeys,
   flattenEntityDef,
   getProperty,
@@ -382,9 +383,29 @@ export async function addEntries(entries: VFile[]): Promise<void> {
     queueRebuild();
     const images = entries.filter((e) => /\.(png|jpe?g|webp|tga|bmp|wal)$/i.test(e.path)).length + (await countWadTextures(entries));
     const droppedMaps = entries.filter((e) => /\.map$/i.test(e.path)).map((e) => e.path);
-    if (S.canEdit.value && (droppedMaps.length > 0 || images > 0)) S.dropOffer.value = { maps: droppedMaps, images };
+    if (S.canEdit.value && (droppedMaps.length > 0 || images > 0)) {
+      const conversion = droppedMaps[0] ? await conversionFor(droppedMaps[0]) : undefined;
+      S.dropOffer.value = { maps: droppedMaps, images, ...(conversion ? { conversion } : {}) };
+    }
   } else {
     await refreshMap();
+  }
+}
+
+const formatName = (f: string): string => (f === "valve" ? "Valve 220" : "Standard");
+
+/** What replacing the room's map with this file would need: a format conversion, and how exact it is. */
+async function conversionFor(path: string): Promise<{ from: string; to: string; faces: number; approximated: number } | undefined> {
+  const session = S.session.value;
+  if (!session) return undefined;
+  try {
+    const map = parseMap(await vfs.readText(path));
+    const to = session.mapDoc().format;
+    if (map.format === to) return undefined;
+    const { report } = convertMapFormat(map, to);
+    return { from: formatName(map.format), to: formatName(to), faces: report.faces, approximated: report.approximated };
+  } catch {
+    return undefined; // a broken file is reported when it is used
   }
 }
 
@@ -418,9 +439,18 @@ export async function replaceRoomMap(path: string): Promise<void> {
     return;
   }
   const current = session.mapDoc();
+  // A map in the other format is converted; faces whose alignment does not carry over are selected afterwards.
+  let approximate: string[] = [];
   if (map.format !== current.format) {
-    S.notify("warn", `${basename(path)} is in ${map.format === "valve" ? "Valve 220" : "Standard"} format and this room is ${current.format === "valve" ? "Valve 220" : "Standard"}; start a new room with it instead.`);
-    return;
+    const from = map.format;
+    const converted = convertMapFormat(map, current.format);
+    map = converted.doc;
+    approximate = converted.report.approximatedBrushes;
+    S.logMessage(
+      approximate.length ? "warn" : "info",
+      `Converted ${basename(path)} from ${formatName(from)} to ${formatName(current.format)}` +
+        (approximate.length ? `: ${converted.report.approximated} face${converted.report.approximated === 1 ? "" : "s"} on ${approximate.length} brush${approximate.length === 1 ? "" : "es"} could only get a near texture alignment (selected, to check).` : "; textures line up exactly."),
+    );
   }
   try {
     await session.createCheckpoint(`Before opening ${basename(path)}`.slice(0, 60));
@@ -436,6 +466,7 @@ export async function replaceRoomMap(path: string): Promise<void> {
   if (roomWorld && fileWorld) fileWorld.id = roomWorld.id;
   restoring((doc) => restoreAll(doc, map));
   void refreshCheckpoints();
+  if (approximate.length) setSelection({ entities: new Set(), brushes: new Set(approximate) });
   S.notify("info", `The room now has ${basename(path)}. A checkpoint of the previous map was saved.`);
 }
 

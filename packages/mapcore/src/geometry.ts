@@ -236,7 +236,7 @@ export function computeBrushGeometry(brush: Brush): BrushGeometry {
 // ---------------------------------------------------------------------------
 
 /** Quake's six base projections: [face normal, u axis, v axis]. */
-const BASE_AXES: ReadonlyArray<readonly [Vec3, Vec3, Vec3]> = [
+export const BASE_AXES: ReadonlyArray<readonly [Vec3, Vec3, Vec3]> = [
   [[0, 0, 1], [1, 0, 0], [0, -1, 0]], // floor
   [[0, 0, -1], [1, 0, 0], [0, -1, 0]], // ceiling
   [[1, 0, 0], [0, 1, 0], [0, 0, -1]], // west wall

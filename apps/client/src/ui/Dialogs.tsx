@@ -323,6 +323,16 @@ function DropOfferDialog(): JSX.Element | null {
       {map ? (
         <>
           <p class="sub">Map: {basename(map)}</p>
+          {offer.conversion ? (
+            <p class="hint">
+              It is in {offer.conversion.from} format and this room uses {offer.conversion.to}, so replacing converts it. Shapes, entities and
+              textures carry over;{" "}
+              {offer.conversion.approximated === 0
+                ? "texture alignment converts exactly."
+                : `${offer.conversion.approximated} of ${offer.conversion.faces} faces have texture alignment ${offer.conversion.to} cannot express (skewed, or projected along a slanted face) and get the nearest one instead. Those brushes are selected afterwards so you can check them.`}{" "}
+              Starting a new room keeps its own format.
+            </p>
+          ) : null}
           <div class="row wrap">
             <button
               type="button"

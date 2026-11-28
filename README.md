@@ -264,7 +264,10 @@ placeholders with their name.
 Dropping a folder or files anywhere on the editor while in a room adds them
 for you and then offers to upload the textures (the ones the map uses, or all)
 and, for a dropped `.map`, to replace the room's map (a checkpoint is saved
-first) or start a new room with it. BMP and WAL images go up as PNG.
+first) or start a new room with it. A map in the other format (Standard or
+Valve 220) is converted when it replaces the room's map: Standard to Valve is
+exact; Valve alignments Standard cannot express get the nearest one, and the
+dialog says how many faces that affects (their brushes are selected after). BMP and WAL images go up as PNG.
 
 In a room, the Room tab's **Room textures → Upload…** also adds images for everyone (up to 4 MB
 each, 500 per room, 64 MB total; the file name becomes the texture name).
