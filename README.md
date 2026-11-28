@@ -248,7 +248,8 @@ uses them.
 
 The Room tab's *History* section: *Save* stores a named checkpoint (up to 30 per room). The server also saves one
 automatically every 10 minutes while the map is changing, and after everyone
-leaves (the newest 20 are kept). Click a checkpoint to see what was deleted,
+leaves; these thin out as they age (all from the last two hours, one an hour
+for two days, then one a day, at most 60). Click a checkpoint to see what was deleted,
 changed or added since. Each item can be shown (outlined in amber at its old
 position) and restored or reverted on its own. *Restore all* makes the map
 match the checkpoint, saving a checkpoint of the current state first. Restores

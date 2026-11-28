@@ -746,7 +746,7 @@ describe("checkpoints", () => {
     expect((await api("GET", `/api/rooms/${a.room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(tkA))).status).toBe(404);
   });
 
-  it("saves automatic checkpoints only when something changed, and keeps the newest 20", async () => {
+  it("saves automatic checkpoints only when something changed, and keeps recent ones", async () => {
     const { room } = await createRoom();
     const live = server.manager.get(room.id)!;
     const t0 = Date.now();
@@ -762,7 +762,8 @@ describe("checkpoints", () => {
       live.meta.lastActivity = Date.now() + (i + 1) * 60_000_000; // after the last checkpoint
       server.manager.autoCheckpoints(Date.now() + (i + 1) * 60_000_000 + 11 * 60_000);
     }
-    expect(live.meta.checkpoints!.filter((c) => c.auto)).toHaveLength(20);
+    // All were made within the last two hours, so all are kept (thinning is tested on its own).
+    expect(live.meta.checkpoints!.filter((c) => c.auto)).toHaveLength(23);
   });
 
   it("limits manual checkpoints", async () => {
