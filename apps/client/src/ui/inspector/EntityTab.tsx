@@ -6,6 +6,21 @@ import * as S from "../../app/store";
 import { isContainerEntity } from "../../selection";
 import { ENTITY_DRAG_TYPE } from "../ViewArea";
 import { SectionTitle } from "../widgets";
+import { PROTECTED_KEY, formatProtected, isGroup, linkIdOf, protectedKeys } from "../../linked";
+
+/** Whether an entity sits inside a linked group (at any depth). */
+function inLinkedGroup(e: Entity): boolean {
+  const doc = S.currentDoc.value;
+  if (!doc) return false;
+  let parent = getProperty(e, "_tb_group");
+  for (let depth = 0; parent && depth < 32; depth++) {
+    const g = doc.entities.find((x) => isGroup(x) && getProperty(x, "_tb_id") === parent);
+    if (!g) return false;
+    if (linkIdOf(g)) return true;
+    parent = getProperty(g, "_tb_group");
+  }
+  return false;
+}
 
 /** The entity whose properties to show: the selected one, else the worldspawn (as TrenchBroom does). */
 function targetEntity(): { entity: Entity; note: string } | null {
@@ -137,6 +152,18 @@ export function EntityTab(): JSX.Element {
   const [filter, setFilter] = useState("");
   const [picked, setPicked] = useState<string | undefined>(undefined);
 
+  // Inside a linked group, properties can be protected from the linked copies.
+  const linked = target ? inLinkedGroup(target.entity) : false;
+  const guarded = new Set(target ? protectedKeys(target.entity) : []);
+  const toggleProtected = (key: string): void => {
+    if (!target) return;
+    const next = new Set(guarded);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    if (next.size) setEntityProperty(target.entity.id, PROTECTED_KEY, formatProtected([...next]));
+    else removeEntityProperty(target.entity.id, PROTECTED_KEY);
+  };
+
   const def: EntityDef | undefined = target && defs ? flattenEntityDef(defs, classname(target.entity) ?? "") : undefined;
   const shown = target ? target.entity.properties.filter(([k]) => !k.startsWith("_tb_")) : [];
   const shownKeys = new Set(shown.map(([k]) => k));
@@ -159,6 +186,7 @@ export function EntityTab(): JSX.Element {
           <table class="props">
             <thead>
               <tr>
+                {linked ? <th title="Protected: not changed by, and not passed on to, the linked copies">🛡</th> : null}
                 <th>Key</th>
                 <th>Value</th>
                 <th aria-label="Remove" />
@@ -169,6 +197,20 @@ export function EntityTab(): JSX.Element {
                 const prop = def?.properties.find((p) => p.name === k);
                 return (
                   <tr key={k}>
+                    {linked ? (
+                      <td>
+                        {k !== "classname" ? (
+                          <input
+                            type="checkbox"
+                            checked={guarded.has(k)}
+                            disabled={!canEdit}
+                            title="Protect this property from the linked copies"
+                            aria-label={`Protect ${k}`}
+                            onChange={() => toggleProtected(k)}
+                          />
+                        ) : null}
+                      </td>
+                    ) : null}
                     <td class="key" title={prop?.title ? `${k} — ${prop.title}` : k}>
                       {k}
                     </td>
@@ -187,6 +229,7 @@ export function EntityTab(): JSX.Element {
               })}
               {defaults.map((p) => (
                 <tr key={`d:${p.name}`}>
+                  {linked ? <td /> : null}
                   <td class="key default" title={p.title ? `${p.name} — ${p.title} (default)` : `${p.name} (default)`}>
                     {p.name}
                   </td>

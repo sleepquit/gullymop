@@ -4,7 +4,7 @@
 // - otherwise its contents were edited: they are copied into its siblings.
 // The copies are part of the same undo step. Remote edits are only recorded
 // (the person who made them already synced).
-import { LOCAL_ORIGIN, deleteBrushes, deleteEntities, insertObjects, removeProperty, setProperty } from "@gullymop/doc";
+import { LOCAL_ORIGIN, deleteBrushes, deleteEntities, insertObjects, movePrimitives, removeProperty, setProperty } from "@gullymop/doc";
 import { getProperty, type Entity, type MapDoc, type Vec3 } from "@gullymop/mapcore";
 import {
   LINK_KEY,
@@ -100,7 +100,8 @@ export function syncLinkedGroups(): void {
         const sourceT = parseTransform(getProperty(g, TRANSFORM_KEY));
         for (const s of members) {
           if (s === g) continue;
-          const carried = carryContents(source, getProperty(g, "_tb_id") ?? "", sourceT, getProperty(s, "_tb_id") ?? "", parseTransform(getProperty(s, TRANSFORM_KEY)), tbId);
+          const old = contentsOf(doc, s);
+          const carried = carryContents(source, getProperty(g, "_tb_id") ?? "", sourceT, getProperty(s, "_tb_id") ?? "", parseTransform(getProperty(s, TRANSFORM_KEY)), tbId, old.entities);
           if (!carried) continue;
           tbId = carried.nextTbId;
           const fresh = { primitives: carried.primitives, entities: carried.entities };
@@ -108,7 +109,6 @@ export function syncLinkedGroups(): void {
           const current = next.get(s.id)!;
           next.set(s.id, expected);
           if (current.key === expected.key && samePoints(current.points, expected.points)) continue;
-          const old = contentsOf(doc, s);
           writes.push((y) => {
             deleteBrushes(y, old.primitives.map((p) => p.id), { origin: LOCAL_ORIGIN });
             deleteEntities(y, old.entities.map((e) => e.id), { origin: LOCAL_ORIGIN });
@@ -211,4 +211,69 @@ export function separateLinkedGroups(): void {
   }, LOCAL_ORIGIN);
   session.undo.stopCapturing();
   S.notify("info", picked.length === 1 ? "The group is no longer linked." : "Separated the selected linked groups.");
+}
+
+/**
+ * Edit › Extract Linked Groups: with a linked group open and some (not all)
+ * of its contents selected, those move into a new group, and the matching
+ * contents of every linked copy move into new groups of their own; the new
+ * groups are linked to each other.
+ */
+export function extractLinkedGroups(): void {
+  const session = S.session.value;
+  const doc = S.currentDoc.value;
+  const openTb = S.openGroupId.value;
+  if (!session || !doc || !editable()) return;
+  const open = openTb ? doc.entities.find((e) => isGroup(e) && getProperty(e, "_tb_id") === openTb) : undefined;
+  const linkId = open ? linkIdOf(open) : undefined;
+  if (!open || !linkId) {
+    S.notify("info", "Open a linked group (double click it) and select some of what is inside to extract it.");
+    return;
+  }
+  const sel = S.selection.value;
+  const members = contentsOf(doc, open);
+  const directEntities = members.entities.filter((e) => getProperty(e, "_tb_group") === openTb);
+  const brushIdx = open.primitives.map((p, i) => (sel.brushes.has(p.id) ? i : -1)).filter((i) => i >= 0);
+  const entityIdx = directEntities.map((e, i) => (sel.entities.has(e.id) ? i : -1)).filter((i) => i >= 0);
+  const picked = brushIdx.length + entityIdx.length;
+  if (picked === 0 || picked === open.primitives.length + directEntities.length) {
+    S.notify("info", "Select some, but not all, of the open group's contents to extract.");
+    return;
+  }
+  const siblings = doc.entities.filter((e) => linkIdOf(e) === linkId);
+  const newLink = globalThis.crypto.randomUUID();
+  let tbId = nextTbId(doc);
+  const created: string[] = [];
+  session.undo.stopCapturing();
+  session.doc.transact(() => {
+    for (const g of siblings) {
+      const gTb = getProperty(g, "_tb_id") ?? "";
+      const direct = contentsOf(doc, g).entities.filter((e) => getProperty(e, "_tb_group") === gTb);
+      const newTb = String(tbId++);
+      const props: Array<[string, string]> = [
+        ["classname", "func_group"],
+        ["_tb_type", "_tb_group"],
+        ["_tb_name", `${getProperty(g, "_tb_name") ?? "Group"} (extracted)`],
+        ["_tb_id", newTb],
+        [LINK_KEY, newLink],
+      ];
+      for (const k of ["_tb_group", "_tb_layer", TRANSFORM_KEY]) {
+        const v = getProperty(g, k);
+        if (v) props.push([k, v]);
+      }
+      const id = globalThis.crypto.randomUUID();
+      insertObjects(session.doc, { entities: [{ id, properties: props, primitives: [] }] }, { origin: LOCAL_ORIGIN });
+      const brushes = brushIdx.map((i) => g.primitives[i]?.id).filter((x): x is string => !!x);
+      if (brushes.length) movePrimitives(session.doc, brushes, id, { origin: LOCAL_ORIGIN });
+      for (const i of entityIdx) {
+        const e = direct[i];
+        if (e) setProperty(session.doc, e.id, "_tb_group", newTb, { origin: LOCAL_ORIGIN });
+      }
+      if (g === open) created.unshift(id);
+      else created.push(id);
+    }
+  }, LOCAL_ORIGIN);
+  session.undo.stopCapturing();
+  S.notify("info", `Extracted into ${siblings.length} new linked group${siblings.length === 1 ? "" : "s"}.`);
+  if (created[0]) setSelection({ entities: new Set([created[0]]), brushes: new Set() });
 }

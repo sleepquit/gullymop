@@ -20,6 +20,19 @@ import {
 } from "@gullymop/mapcore";
 
 export const LINK_KEY = "_tb_linked_group_id";
+export const PROTECTED_KEY = "_tb_protected_properties";
+
+/** Keys protected on an entity ("a;b", with "\\;" for a literal semicolon). */
+export function protectedKeys(e: Entity): string[] {
+  const raw = getProperty(e, PROTECTED_KEY);
+  if (!raw) return [];
+  return raw
+    .split(/(?<!\\);/)
+    .map((k) => k.replace(/\\;/g, ";"))
+    .filter(Boolean);
+}
+
+export const formatProtected = (keys: string[]): string => keys.map((k) => k.replace(/;/g, "\\;")).join(";");
 export const TRANSFORM_KEY = "_tb_transformation";
 
 export const IDENTITY: Affine = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
@@ -182,6 +195,8 @@ export function carryContents(
   targetTbId: string,
   targetT: Affine,
   nextTbId: number,
+  /** The target's current entities (same order), whose protected properties are kept. */
+  targetEntities: Entity[] = [],
 ): { primitives: Primitive[]; entities: Entity[]; nextTbId: number } | null {
   const inv = invert(sourceT);
   if (!inv) return null;
@@ -213,8 +228,15 @@ export function carryContents(
     });
     // Nested linked groups keep their link and move with the group.
     const nested = isGroup(e) && getProperty(e, LINK_KEY) && !getProperty(e, TRANSFORM_KEY) ? formatTransform(M) : undefined;
-    const props = properties.filter(([k, v]) => !(k === TRANSFORM_KEY && v === ""));
+    let props = properties.filter(([k, v]) => !(k === TRANSFORM_KEY && v === ""));
     if (nested) props.push([TRANSFORM_KEY, nested]);
+    // Protected properties (on either side) keep the target's own values and list.
+    const target = targetEntities[source.entities.indexOf(e)];
+    if (target) {
+      const guarded = new Set([...protectedKeys(e), ...protectedKeys(target), PROTECTED_KEY]);
+      props = props.filter(([k]) => !guarded.has(k));
+      for (const [k, v] of target.properties) if (guarded.has(k)) props.push([k, v]);
+    }
     return { ...copy, properties: props, primitives: copy.primitives.map((p) => (p.kind === "brush" ? (transformBrush(p as Brush, M, true) as Primitive) : p)) };
   });
   return { primitives: source.primitives.map(brush), entities, nextTbId };

@@ -137,6 +137,7 @@ const list: Action[] = [
   { id: "edit.duplicate", label: "Duplicate", keys: ["Ctrl+D"], run: () => E.duplicateSelection(), enabled: () => editing() && hasSelection() },
   { id: "edit.linkedDuplicate", label: "Create Linked Duplicate", keys: ["Ctrl+Shift+D"], run: () => Lg.createLinkedDuplicate(), enabled: () => editing() && hasSelection(), hint: "Copies the selected group; editing either changes both" },
   { id: "edit.selectLinked", label: "Select Linked Groups", run: () => Lg.selectLinkedGroups(), enabled: hasSelection },
+  { id: "edit.extractLinked", label: "Extract Linked Groups", run: () => Lg.extractLinkedGroups(), enabled: () => editing() && S.openGroupId.value !== null },
   { id: "edit.separateLinked", label: "Separate Linked Groups", run: () => Lg.separateLinkedGroups(), enabled: () => editing() && hasSelection() },
   { id: "edit.delete", label: "Delete", keys: ["Delete", "Backspace"], run: () => E.deleteSelection(), enabled: () => editing() && hasSelection() },
   {
@@ -374,6 +375,7 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
       "edit.linkedDuplicate",
       "edit.selectLinked",
       "edit.separateLinked",
+      "edit.extractLinked",
       "edit.delete",
       "-",
       "edit.flipH",
