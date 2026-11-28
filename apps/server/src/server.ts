@@ -4,11 +4,13 @@ import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
 import { WebSocketServer } from "ws";
-import { setTextureEntry, textureManifest } from "@gullymop/doc";
+import { setTextureEntry, textureManifest, toMapDoc } from "@gullymop/doc";
+import { serializeMap } from "@gullymop/mapcore";
 import { CONTENT_TYPES, sniffImage, validTextureName, type ImageExt } from "./blobs";
 import type { ServerConfig } from "./config";
 import { RoomError, RoomManager, cleanName, type CheckpointInfo } from "./rooms";
 import { AdminStore } from "./admins";
+import { LICENSES, licenseById } from "./licenses";
 import { RateLimiter, signAdminToken, signTicket, verifyAdminToken, verifyTicket, type Role } from "./security";
 import { attachConnection } from "./sync";
 
@@ -239,6 +241,12 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     return config.trustProxy && req.headers["x-forwarded-proto"] === "https";
   }
 
+  /** The signed-in admin's name, or null. Never throws. */
+  function adminOrNull(req: IncomingMessage): string | null {
+    const token = verifyAdminToken(cookieOf(req, ADMIN_COOKIE), config.secret);
+    return token && admins.has(token.username) ? token.username : null;
+  }
+
   /** The signed-in admin's name, or throws 401. A removed admin loses access at once. */
   function requireAdmin(req: IncomingMessage): string {
     const token = verifyAdminToken(cookieOf(req, ADMIN_COOKIE), config.secret);
@@ -293,6 +301,64 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     throw new RoomError(404, "Not found.");
   }
 
+  const publicLimiter = new RateLimiter(120, 60_000);
+
+  const fileSafe = (name: string): string => name.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "map";
+
+  /** Public maps: anyone may look, with no room ticket. Only rooms whose owner listed them are visible. */
+  async function handlePublic(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    if ((req.method ?? "GET") !== "GET") throw new RoomError(405, "Method not allowed.");
+    if (!publicLimiter.take(clientIp(req))) throw new RoomError(429, "Too many requests. Wait a moment.");
+    if (path === "/api/public") return sendJson(res, 200, { maps: manager.listPublic() });
+
+    const m = /^\/api\/public\/([A-Za-z0-9]+)(?:\/(download)|\/textures\/([0-9a-f]{64}))?$/.exec(path);
+    const room = m ? manager.get(m[1]!) : undefined;
+    const summary = room ? manager.publicSummary(room) : null;
+    if (!m || !room || !summary) throw new RoomError(404, "That public map does not exist (it may have expired or been unlisted).");
+    const license = licenseById(summary.license);
+
+    if (m[3]) {
+      const entry = [...textureManifest(room.doc).values()].find((e) => e.hash === m[3]);
+      const data = entry ? manager.blobs.read(m[3], entry.ext) : null;
+      if (!entry || !data) throw new RoomError(404, "No such texture.");
+      res.writeHead(200, {
+        "Content-Type": CONTENT_TYPES[entry.ext as ImageExt] ?? "application/octet-stream",
+        "Content-Length": data.length,
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'",
+      });
+      res.end(data);
+      return;
+    }
+
+    if (m[2]) {
+      if (!license?.download) throw new RoomError(403, "The owner has not allowed downloads of this map.");
+      const header = [
+        `// ${summary.name}`,
+        ...(summary.author ? [`// By ${summary.author}`] : []),
+        `// License: ${license.label}${license.url ? ` ${license.url}` : ""}`,
+        `// Exported from Gullymop`,
+        "",
+      ].join("\n");
+      const text = header + serializeMap(toMapDoc(room.doc));
+      res.writeHead(200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${fileSafe(summary.name)}.map"`,
+        "Content-Length": Buffer.byteLength(text),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(text);
+      return;
+    }
+
+    const textures = Object.fromEntries(
+      [...textureManifest(room.doc)].map(([name, e]) => [name, { hash: e.hash, ext: e.ext }]),
+    );
+    return sendJson(res, 200, { map: summary, doc: toMapDoc(room.doc), textures });
+  }
+
   async function handleApi(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const method = req.method ?? "GET";
 
@@ -304,6 +370,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         idleDays: config.idleDays,
         maxEditorsLimit: config.maxEditorsLimit,
         allowUnlisted: config.allowUnlisted,
+        licenses: LICENSES,
       });
     }
     if (method === "GET" && path === "/api/rooms") {
@@ -319,11 +386,13 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         maxEditors: typeof body["maxEditors"] === "number" ? body["maxEditors"] : undefined,
         listed: typeof body["listed"] === "boolean" ? body["listed"] : undefined,
         mapText: typeof body["mapText"] === "string" ? body["mapText"] : undefined,
+        autoNumber: body["autoNumber"] === true,
       });
       return sendJson(res, 201, { room: manager.summary(room), ownerKey });
     }
 
     if (path.startsWith("/api/admin/")) return handleAdmin(req, res, path);
+    if (path === "/api/public" || path.startsWith("/api/public/")) return handlePublic(req, res, path);
 
     const cps = /^\/api\/rooms\/([A-Za-z0-9]+)\/checkpoints(?:\/([0-9a-f]{12}))?$/.exec(path);
     if (cps) return handleCheckpoints(req, res, cps[1]!, cps[2]);
@@ -331,7 +400,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     const tex = /^\/api\/rooms\/([A-Za-z0-9]+)\/textures(?:\/([0-9a-f]{64}))?$/.exec(path);
     if (tex) return handleTextures(req, res, tex[1]!, tex[2]);
 
-    const m = /^\/api\/rooms\/([A-Za-z0-9]+)(?:\/(join))?$/.exec(path);
+    const m = /^\/api\/rooms\/([A-Za-z0-9]+)(?:\/(join|public))?$/.exec(path);
     if (m) {
       const room = manager.get(m[1]!);
       if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
@@ -355,6 +424,23 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
           config.secret,
         );
         return sendJson(res, 200, { ticket, role, room: manager.summary(room) });
+      }
+
+      if (method === "PUT" && m[2] === "public") {
+        const key = req.headers["x-owner-key"];
+        const owner = manager.isOwner(room, Array.isArray(key) ? key[0] : key);
+        const admin = req.headers["x-gullymop"] === "1" && adminOrNull(req) !== null;
+        if (!owner && !admin) throw new RoomError(403, "Only the room owner can change whether the map is public.");
+        const body = await readJson(req, 4096);
+        if (typeof body["enabled"] !== "boolean") throw new RoomError(400, "Say whether the map should be public.");
+        if (!body["enabled"]) {
+          manager.setPublic(room, null);
+        } else {
+          const license = licenseById(body["license"]);
+          if (!license) throw new RoomError(400, "Choose a license for the public map.");
+          manager.setPublic(room, { license: license.id, author: cleanName(body["author"], "", 40) });
+        }
+        return sendJson(res, 200, { room: manager.summary(room) });
       }
 
       if (method === "DELETE" && !m[2]) {

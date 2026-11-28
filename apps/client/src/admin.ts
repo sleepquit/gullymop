@@ -7,6 +7,7 @@ import {
   adminMe,
   adminPin,
   adminRooms,
+  setPublicMap,
   type RoomSummary,
 } from "./api";
 
@@ -116,6 +117,19 @@ export function mountAdmin(): void {
       });
       const link = el("a", { href: `/#room=${room.id}`, target: "_blank", rel: "noopener" }, room.name);
       const flags = [room.hasPassword ? "password" : "", room.listed ? "" : "unlisted"].filter(Boolean).join(", ");
+      const publicCell = el("td", {}, room.publicMap ? room.publicMap.license : "");
+      if (room.publicMap) {
+        const unpublish = el("button", { class: "small", title: "Remove this map from Public maps" }, "Unlist");
+        unpublish.addEventListener("click", async () => {
+          try {
+            await setPublicMap(room.id, undefined, { enabled: false });
+          } catch (e) {
+            status.textContent = errorText(e);
+          }
+          await load();
+        });
+        publicCell.append(" ", unpublish);
+      }
       return el(
         "tr",
         {},
@@ -124,6 +138,7 @@ export function mountAdmin(): void {
         el("td", {}, when(room.lastActivity)),
         el("td", {}, room.pinned ? "never" : when(room.expiresAt)),
         el("td", {}, persist),
+        publicCell,
         el("td", {}, del),
       );
     }
@@ -141,7 +156,7 @@ export function mountAdmin(): void {
         el(
           "table",
           {},
-          el("thead", {}, el("tr", {}, ...["Room", "People", "Last active", "Expires", "Persist", ""].map((h) => el("th", {}, h)))),
+          el("thead", {}, el("tr", {}, ...["Room", "People", "Last active", "Expires", "Persist", "Public", ""].map((h) => el("th", {}, h)))),
           body,
         ),
         status,

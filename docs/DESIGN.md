@@ -120,4 +120,4 @@ metadata, size limits), blobs served with `nosniff`.
 | 2 | Single-user editor: create/move/rotate/scale, textures, entities, layers, groups |
 | 3 | Multiplayer: sync, rooms, presence, per-user undo and chat (done) |
 | 4 | Texture uploads and replace, history and checkpoints (done); export bundles |
-| 5 | Admin and persist (done); public maps, clip/vertex/CSG tools, linked groups, comments |
+| 5 | Admin and persist, public maps (done); clip/vertex/CSG tools, linked groups, comments |

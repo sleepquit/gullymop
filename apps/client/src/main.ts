@@ -31,7 +31,23 @@ import {
   type MapDoc,
   type Vec3,
 } from "@gullymop/mapcore";
-import { ApiError, adminMe, adminPin, createRoom, getRoom, getServerConfig, listRooms, type CheckpointSummary, type RoomSummary } from "./api";
+import {
+  ApiError,
+  adminMe,
+  adminPin,
+  createRoom,
+  fetchPublicTexture,
+  getPublicMap,
+  getRoom,
+  getServerConfig,
+  listPublicMaps,
+  listRooms,
+  setPublicMap,
+  type CheckpointSummary,
+  type License,
+  type PublicMapSummary,
+  type RoomSummary,
+} from "./api";
 import { createDemoMap } from "./demo";
 import {
   emptySelection,
@@ -89,6 +105,9 @@ let localMode = false;
 /** A room link in the address is being joined, so the lobby should not flash up. */
 let bootJoin = /#room=[A-Za-z0-9]+/.test(location.hash);
 let pendingFocusRoom: string | undefined;
+let licenses: License[] = [];
+/** A public map being looked at (read only), outside any room. */
+let publicView: { map: PublicMapSummary; doc: MapDoc } | undefined;
 let rebuildQueued = false;
 let rebuilding = false;
 let firstRoomBuild = true;
@@ -161,6 +180,8 @@ async function refreshMap(): Promise<void> {
 
   if (session) {
     doc = session.ready ? session.mapDoc() : undefined;
+  } else if (publicView) {
+    doc = publicView.doc;
   } else if (demoMode) {
     doc = createDemoMap();
   } else if (selectedMap) {
@@ -187,7 +208,7 @@ async function refreshMap(): Promise<void> {
   if (token !== runToken) return;
 
   if (textures.useRealTextures && names.length > 0) {
-    if (textures.imageCount === 0) {
+    if (textures.imageCount === 0 && textures.remoteCount === 0) {
       mapMessages.push({
         level: "info",
         text: "No texture images loaded, so faces show their texture name. Open a folder that contains your textures.",
@@ -277,6 +298,7 @@ async function addEntries(entries: VFile[]): Promise<void> {
   vfs.add(entries);
   demoMode = false;
   if (!session) {
+    clearPublicView();
     localMode = true;
     updateView();
   }
@@ -333,9 +355,9 @@ function render(): void {
     }),
   );
   select.disabled = maps.length === 0;
-  if (demoMode || session) {
+  if (demoMode || session || publicView) {
     const o = document.createElement("option");
-    o.textContent = session ? `(room: ${session.room.name})` : "(demo map)";
+    o.textContent = session ? `(room: ${session.room.name})` : publicView ? `(public: ${publicView.map.name})` : "(demo map)";
     select.replaceChildren(o);
   }
 
@@ -440,6 +462,7 @@ for (const id of ["folder-input", "files-input"]) {
 
 async function loadDemo(): Promise<void> {
   if (!session) {
+    clearPublicView();
     localMode = true;
     updateView();
   }
@@ -450,6 +473,7 @@ async function loadDemo(): Promise<void> {
 $("demo").addEventListener("click", () => void loadDemo());
 
 $<HTMLSelectElement>("map-select").addEventListener("change", async (e) => {
+  if (!session) clearPublicView();
   selectedMap = (e.target as HTMLSelectElement).value;
   demoMode = false;
   await refreshMap();
@@ -630,6 +654,7 @@ function renderRoomStatus(): void {
   }
   renderTextureList();
   renderCheckpointList();
+  renderPublicPanel();
 }
 
 async function joinRoomById(id: string, password: string | undefined, spectate = false): Promise<void> {
@@ -695,7 +720,11 @@ function updateView(): void {
   const lobby = lobbyVisible();
   $("lobby-page").classList.toggle("hidden", !lobby);
   $("back-lobby").classList.toggle("hidden", !(localMode && !session));
-  $("local-share").classList.toggle("hidden", !(localMode && !session));
+  const canShareLocal = localMode && !session && (!publicView || licenseOf(publicView.map.license)?.download === true);
+  $("local-share").classList.toggle("hidden", !canShareLocal);
+  $("local-share-hint").textContent = publicView
+    ? "Want to build on this map? Start your own room with a copy of it."
+    : "You are looking at a map on your own computer. Nobody else can see it.";
   if (lobby && !lobbyTimer) {
     lobbyTimer = setInterval(() => void refreshRoomList(), 5000);
   } else if (!lobby && lobbyTimer) {
@@ -732,6 +761,7 @@ async function refreshRoomList(): Promise<void> {
   const list = $("room-list");
   // Do not rebuild the cards while someone is typing a password into one.
   if (list.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return;
+  void refreshPublicList();
   try {
     const { rooms } = await listRooms();
     list.replaceChildren(
@@ -747,6 +777,116 @@ async function refreshRoomList(): Promise<void> {
   } catch (e) {
     list.replaceChildren(li("room-empty", `Could not load rooms: ${errorText(e)}`));
   }
+}
+
+const licenseOf = (id: string): License | undefined => licenses.find((l) => l.id === id);
+
+async function refreshPublicList(): Promise<void> {
+  const list = $("public-list");
+  try {
+    const { maps } = await listPublicMaps();
+    list.replaceChildren(
+      ...(maps.length === 0 ? [li("room-empty", "No public maps yet.")] : maps.map(publicCard)),
+    );
+  } catch {
+    list.replaceChildren(li("room-empty", "Could not load public maps."));
+  }
+}
+
+function publicCard(m: PublicMapSummary): HTMLLIElement {
+  const license = licenseOf(m.license);
+  const card = li("room-card");
+  card.dataset["public"] = m.id;
+  const head = document.createElement("div");
+  head.className = "top";
+  head.append(span("title", m.name), span("badge", license?.label ?? m.license));
+  const meta = [
+    m.author ? `by ${m.author}` : "",
+    m.format === "valve" ? "Valve 220" : "Standard",
+    `${m.brushes} brushes, ${m.entities} entities${m.textures ? `, ${m.textures} textures` : ""}`,
+    `active ${timeAgo(m.lastActivity)}`,
+    m.expiresAt === null ? "never expires" : daysFrom(m.expiresAt),
+  ].filter(Boolean);
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  const view = Object.assign(document.createElement("button"), { textContent: "View", className: "primary small" });
+  view.title = "Look around the map right now, read only";
+  view.addEventListener("click", () => void viewPublicMap(m.id));
+  actions.append(view);
+  if (license?.download) {
+    const dl = Object.assign(document.createElement("a"), {
+      href: `/api/public/${m.id}/download`,
+      textContent: "Download .map",
+      className: "button small",
+    });
+    dl.setAttribute("download", "");
+    actions.append(dl);
+  }
+  const join = Object.assign(document.createElement("button"), { textContent: "Join room", className: "small" });
+  join.title = m.hasPassword ? "This room needs a password; find it in Open rooms above" : "Join the room that is building this map";
+  join.disabled = m.hasPassword;
+  join.addEventListener("click", () => void joinRoomById(m.id, undefined));
+  actions.append(join);
+  card.append(head, span("meta", meta.join(" · ")), actions);
+  return card;
+}
+
+async function viewPublicMap(id: string): Promise<void> {
+  try {
+    const data = await getPublicMap(id);
+    publicView = { map: data.map, doc: data.doc };
+    demoMode = false;
+    selectedMap = undefined;
+    localMode = true;
+    textures.reset();
+    textures.setRemote(new Map(Object.entries(data.textures)), (hash) => fetchPublicTexture(id, hash));
+    showLobbyMessage("");
+    updateView();
+    renderPublicBanner();
+    await refreshMap();
+  } catch (e) {
+    showLobbyMessage(e instanceof ApiError ? e.message : errorText(e));
+    void refreshRoomList();
+  }
+}
+
+function clearPublicView(): void {
+  if (!publicView) return;
+  publicView = undefined;
+  textures.clearRemote();
+  textures.reset();
+  renderPublicBanner();
+}
+
+function renderPublicBanner(): void {
+  const box = $("public-banner");
+  if (!publicView) {
+    box.classList.add("hidden");
+    box.replaceChildren();
+    return;
+  }
+  const { map } = publicView;
+  const license = licenseOf(map.license);
+  const title = span("t", `${map.name}${map.author ? ` · by ${map.author}` : ""}`);
+  const licenseLine = document.createElement("div");
+  licenseLine.className = "hint";
+  if (license?.url) {
+    licenseLine.append("License: ", Object.assign(document.createElement("a"), { href: license.url, textContent: license.label, target: "_blank", rel: "noopener" }));
+  } else {
+    licenseLine.textContent = `License: ${license?.label ?? map.license}`;
+  }
+  const note = span("hint", "A snapshot of a public map, read only. It will not update; go back and view it again to refresh.");
+  box.replaceChildren(title, licenseLine, note);
+  if (license?.download) {
+    const dl = Object.assign(document.createElement("a"), {
+      href: `/api/public/${map.id}/download`,
+      textContent: "Download .map",
+      className: "button small",
+    });
+    dl.setAttribute("download", "");
+    box.append(dl);
+  }
+  box.classList.remove("hidden");
 }
 
 const daysFrom = (ms: number): string => {
@@ -840,6 +980,7 @@ interface NewRoom {
 async function startRoom(input: NewRoom): Promise<void> {
   const { room, ownerKey } = await createRoom({
     name: input.name?.trim() || `${displayName()}'s room`,
+    ...(input.name?.trim() ? {} : { autoNumber: true }),
     ...(input.password ? { password: input.password } : {}),
     ...(input.maxEditors ? { maxEditors: input.maxEditors } : {}),
     ...(input.listed === false ? { listed: false } : {}),
@@ -900,7 +1041,9 @@ $("open-viewer").addEventListener("click", () => {
   updateView();
 });
 $("back-lobby").addEventListener("click", () => {
+  clearPublicView();
   localMode = false;
+  void refreshMap();
   updateView();
   void refreshRoomList();
 });
@@ -1547,6 +1690,61 @@ setInterval(() => {
   if (session) void refreshCheckpoints();
 }, 30_000);
 
+
+// ---- public map (owner) ------------------------------------------------------------
+
+const ownerKeyFor = (roomId: string): string | undefined => {
+  try {
+    return localStorage.getItem(`gullymop.owner.${roomId}`) ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+let publicPanelFor: string | undefined;
+
+function renderPublicPanel(force = false): void {
+  const panel = $("public-panel");
+  const note = $("public-note");
+  if (!session) {
+    panel.classList.add("hidden");
+    note.classList.add("hidden");
+    publicPanelFor = undefined;
+    return;
+  }
+  const mayChange = ownerKeyFor(session.roomId) !== undefined || isAdmin;
+  panel.classList.toggle("hidden", !mayChange);
+  const pub = session.room.publicMap;
+  const license = pub ? licenseOf(pub.license) : undefined;
+  note.classList.toggle("hidden", mayChange || !pub);
+  note.textContent = pub ? `This map is listed in Public maps${license ? ` (${license.label})` : ""}.` : "";
+  if (mayChange && (force || publicPanelFor !== session.roomId)) {
+    publicPanelFor = session.roomId;
+    $<HTMLInputElement>("public-on").checked = pub !== null;
+    $<HTMLSelectElement>("public-license").value = pub?.license ?? "view-only";
+    $<HTMLInputElement>("public-author").value = pub?.author ?? session.user.name;
+  }
+}
+
+$("public-save").addEventListener("click", async () => {
+  if (!session) return;
+  const on = $<HTMLInputElement>("public-on").checked;
+  try {
+    session.room = (
+      await setPublicMap(session.roomId, ownerKeyFor(session.roomId), {
+        enabled: on,
+        ...(on
+          ? { license: $<HTMLSelectElement>("public-license").value, author: $<HTMLInputElement>("public-author").value.trim() }
+          : {}),
+      })
+    ).room;
+    renderPublicPanel(true);
+    notify("info", on ? "Your map is now listed in Public maps." : "Your map is no longer public.");
+  } catch (e) {
+    notify("error", e instanceof ApiError ? e.message : errorText(e));
+  }
+});
+
 // ---- property inspector ---------------------------------------------------------
 
 function renderInspector(): void {
@@ -1584,6 +1782,10 @@ void (async () => {
   try {
     const cfg = await getServerConfig();
     idleDays = cfg.idleDays;
+    licenses = cfg.licenses;
+    $<HTMLSelectElement>("public-license").replaceChildren(
+      ...licenses.map((l) => Object.assign(document.createElement("option"), { value: l.id, textContent: l.label })),
+    );
     $("lobby-days").textContent = `${cfg.idleDays} day${cfg.idleDays === 1 ? "" : "s"}`;
     $("listed-row").classList.toggle("hidden", !cfg.allowUnlisted);
   } catch {

@@ -44,8 +44,9 @@ async function api(method: string, path: string, body?: unknown, headers: Record
   return { status: res.status, body: (await res.json()) as any };
 }
 
+let roomCounter = 0;
 async function createRoom(input: Record<string, unknown> = {}) {
-  const res = await api("POST", "/api/rooms", { name: "Test room", ...input });
+  const res = await api("POST", "/api/rooms", { name: `Test room ${++roomCounter}`, ...input });
   expect(res.status).toBe(201);
   return res.body as { room: { id: string }; ownerKey: string };
 }
@@ -148,7 +149,7 @@ describe("room API", () => {
         fetch(`http://127.0.0.1:${limited.port}/api/rooms`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: "r" }),
+          body: JSON.stringify({ name: `r${Math.random()}` }),
         }).then((r) => r.status);
       expect([await post(), await post(), await post()]).toEqual([201, 201, 429]);
     } finally {
@@ -789,4 +790,183 @@ describe("admins", () => {
     expect(run(["remove", "sleepy"])).toMatch(/Removed sleepy/);
     expect(run(["list"])).toMatch(/No admins/);
   }, 60_000);
+});
+
+describe("unique room names", () => {
+  it("refuses a name that is taken, ignoring case and extra spaces", async () => {
+    await createRoom({ name: "Corridor Jam" });
+    for (const same of ["Corridor Jam", "corridor jam", "  CORRIDOR   jam  "]) {
+      const res = await api("POST", "/api/rooms", { name: same });
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatch(/already exists/);
+    }
+    expect((await api("GET", "/api/rooms")).body.rooms).toHaveLength(1);
+  });
+
+  it("frees a name when the room is deleted or expires", async () => {
+    const a = await createRoom({ name: "Hangout" });
+    await api("DELETE", `/api/rooms/${a.room.id}`, undefined, { "X-Owner-Key": a.ownerKey });
+    expect((await api("POST", "/api/rooms", { name: "hangout" })).status).toBe(201);
+    expect(server.manager.sweepExpired(Date.now() + 8 * 86_400_000)).toHaveLength(1);
+    expect((await api("POST", "/api/rooms", { name: "Hangout" })).status).toBe(201);
+  });
+
+  it("can number the name instead when asked", async () => {
+    const names: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const res = await api("POST", "/api/rooms", { name: "Casey's room", autoNumber: true });
+      expect(res.status).toBe(201);
+      names.push(res.body.room.name);
+    }
+    expect(names).toEqual(["Casey's room", "Casey's room 2", "Casey's room 3"]);
+  });
+
+  it("treats a missing name as Untitled room, which is also unique", async () => {
+    expect((await api("POST", "/api/rooms", {})).body.room.name).toBe("Untitled room");
+    expect((await api("POST", "/api/rooms", {})).status).toBe(409);
+  });
+});
+
+describe("public maps", () => {
+  const H = { "X-Gullymop": "1" };
+  const owner = (key: string) => ({ "X-Owner-Key": key });
+
+  async function publish(roomId: string, key: string, body: Record<string, unknown>) {
+    return api("PUT", `/api/rooms/${roomId}/public`, body, owner(key));
+  }
+
+  it("is off by default: a room is not listed or viewable as a public map", async () => {
+    const { room } = await createRoom();
+    expect((await api("GET", "/api/public")).body.maps).toEqual([]);
+    expect((await api("GET", `/api/public/${room.id}`)).status).toBe(404);
+    expect((await api("GET", `/api/public/${room.id}/download`)).status).toBe(404);
+    expect((await api("GET", `/api/rooms/${room.id}`)).body.room.publicMap).toBeNull();
+  });
+
+  it("only the owner (or an admin) can publish, with a valid license", async () => {
+    const { room, ownerKey } = await createRoom();
+    const ok = { enabled: true, license: "cc-by", author: "  Casey  " };
+    expect((await api("PUT", `/api/rooms/${room.id}/public`, ok)).status).toBe(403);
+    expect((await publish(room.id, "wrong-key", ok)).status).toBe(403);
+    expect((await publish(room.id, ownerKey, { enabled: true, license: "my-own-license" })).status).toBe(400);
+    expect((await publish(room.id, ownerKey, { enabled: true })).status).toBe(400);
+    expect((await publish(room.id, ownerKey, { license: "cc-by" })).status).toBe(400);
+    const done = await publish(room.id, ownerKey, ok);
+    expect(done.status).toBe(200);
+    expect(done.body.room.publicMap).toEqual({ license: "cc-by", author: "Casey" });
+  });
+
+  it("lists published maps with counts, and hides the room again when unpublished", async () => {
+    const a = await createRoom({ name: "Open map" });
+    await createRoom({ name: "Private map" });
+    await publish(a.room.id, a.ownerKey, { enabled: true, license: "cc0", author: "Ann" });
+    const list = (await api("GET", "/api/public")).body.maps;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({
+      id: a.room.id,
+      name: "Open map",
+      author: "Ann",
+      license: "cc0",
+      format: "valve",
+      hasPassword: false,
+      pinned: false,
+    });
+    expect(list[0].brushes).toBeGreaterThan(0);
+    expect(JSON.stringify(list)).not.toMatch(/hash|salt|ownerKey/i);
+
+    await publish(a.room.id, a.ownerKey, { enabled: false });
+    expect((await api("GET", "/api/public")).body.maps).toEqual([]);
+    expect((await api("GET", `/api/public/${a.room.id}`)).status).toBe(404);
+  });
+
+  it("serves the live map to anyone, even from a password room", async () => {
+    const { room, ownerKey } = await createRoom({ password: "secret-pw" });
+    await publish(room.id, ownerKey, { enabled: true, license: "cc-by", author: "Ann" });
+    const peer = await connected(room.id, { password: "secret-pw" });
+    setProperty(peer.doc, toMapDoc(peer.doc).entities[1]!.id, "light", "777");
+    await waitFor(() => getProperty(toMapDoc(server.manager.get(room.id)!.doc).entities[1]!, "light") === "777");
+
+    const res = await api("GET", `/api/public/${room.id}`);
+    expect(res.status).toBe(200);
+    expect(res.body.map).toMatchObject({ name: expect.any(String), license: "cc-by", hasPassword: true });
+    const props = res.body.doc.entities[1].properties as Array<[string, string]>;
+    expect(props.find(([k]) => k === "light")?.[1]).toBe("777");
+    expect(JSON.stringify(res.body)).not.toMatch(/ownerKey|passwordHash/);
+  });
+
+  it("downloads a .map with a license header that still parses, only if the license allows", async () => {
+    const { room, ownerKey } = await createRoom({ name: "Fancy map" });
+    await publish(room.id, ownerKey, { enabled: true, license: "view-only", author: "Ann" });
+    expect((await api("GET", `/api/public/${room.id}/download`)).status).toBe(403);
+
+    await publish(room.id, ownerKey, { enabled: true, license: "cc-by-sa", author: "Ann" });
+    const res = await fetch(url(`/api/public/${room.id}/download`));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="Fancy_map.map"');
+    const text = await res.text();
+    expect(text).toMatch(/^\/\/ Fancy map\n\/\/ By Ann\n\/\/ License: CC BY-SA 4\.0 https:\/\/creativecommons\.org\/licenses\/by-sa\/4\.0\//);
+    const live = toMapDoc(server.manager.get(room.id)!.doc);
+    const { docsEqual } = await import("@gullymop/mapcore");
+    expect(docsEqual(parseMap(text), live)).toBe(true);
+  });
+
+  it("serves textures of public maps without a ticket, and nothing else", async () => {
+    const PNG = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const { room, ownerKey } = await createRoom();
+    const join = await api("POST", `/api/rooms/${room.id}/join`, { name: "x", clientId: "abcdefgh1234" });
+    const up = await fetch(url(`/api/rooms/${room.id}/textures?name=wall`), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${join.body.ticket}` },
+      body: new Uint8Array(PNG),
+    });
+    const hash = ((await up.json()) as any).hash as string;
+    expect((await fetch(url(`/api/public/${room.id}/textures/${hash}`))).status).toBe(404); // not public yet
+    await publish(room.id, ownerKey, { enabled: true, license: "cc0" });
+    const res = await fetch(url(`/api/public/${room.id}/textures/${hash}`));
+    expect(res.status).toBe(200);
+    expect(Buffer.from(await res.arrayBuffer()).equals(PNG)).toBe(true);
+    expect((await api("GET", `/api/public/${room.id}`)).body.textures).toEqual({ wall: { hash, ext: "png" } });
+    expect((await fetch(url(`/api/public/${room.id}/textures/${"0".repeat(64)}`))).status).toBe(404);
+    expect((await fetch(url(`/api/public/${room.id}/anything`))).status).toBe(404);
+  });
+
+  it("disappears with the room, and the choice survives a restart", async () => {
+    const a = await createRoom({ name: "Stays" });
+    const b = await createRoom({ name: "Goes" });
+    await publish(a.room.id, a.ownerKey, { enabled: true, license: "cc-by-nc", author: "Ann" });
+    await publish(b.room.id, b.ownerKey, { enabled: true, license: "cc0" });
+    await server.close();
+    server = await startIn(dir);
+    expect((await api("GET", "/api/public")).body.maps.map((m: any) => m.name).sort()).toEqual(["Goes", "Stays"]);
+    await api("DELETE", `/api/rooms/${b.room.id}`, undefined, owner(b.ownerKey));
+    expect((await api("GET", "/api/public")).body.maps.map((m: any) => m.name)).toEqual(["Stays"]);
+  });
+
+  it("lets a signed-in admin unpublish any map, but not publish with a plain request", async () => {
+    const { AdminStore } = await import("../src/admins");
+    new AdminStore(dir).set("alice", "correct horse battery");
+    const login = await fetch(url("/api/admin/login"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...H },
+      body: JSON.stringify({ username: "alice", password: "correct horse battery" }),
+    });
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const { room, ownerKey } = await createRoom();
+    await publish(room.id, ownerKey, { enabled: true, license: "cc0" });
+
+    // the cookie alone (without the custom header) is not enough
+    expect((await api("PUT", `/api/rooms/${room.id}/public`, { enabled: false }, { Cookie: cookie })).status).toBe(403);
+    const off = await api("PUT", `/api/rooms/${room.id}/public`, { enabled: false }, { Cookie: cookie, ...H });
+    expect(off.status).toBe(200);
+    expect(off.body.room.publicMap).toBeNull();
+  });
+
+  it("publishes the license list in the server config", async () => {
+    const cfg = (await api("GET", "/api/config")).body;
+    expect(cfg.licenses.map((l: any) => l.id)).toEqual(["view-only", "cc0", "cc-by", "cc-by-sa", "cc-by-nc", "cc-by-nc-sa"]);
+    expect(cfg.licenses[0].download).toBe(false);
+  });
 });

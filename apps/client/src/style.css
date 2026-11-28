@@ -625,3 +625,46 @@ button.danger {
   flex: 1;
   width: auto;
 }
+.public-head {
+  margin-top: 22px;
+}
+#public-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+}
+#public-banner .t {
+  font-weight: 600;
+}
+#public-banner a {
+  color: var(--accent);
+}
+#public-panel .row input,
+#public-panel .row select {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 4px 6px;
+  min-width: 0;
+}
+a.button {
+  display: inline-block;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  text-decoration: none;
+  cursor: pointer;
+}
+a.button:hover {
+  border-color: var(--accent);
+}
+a.button.small {
+  padding: 2px 8px;
+  font-size: 11px;
+}

@@ -28,6 +28,12 @@
               <button id="rooms-refresh" class="small">Refresh</button>
             </div>
             <ul id="room-list" class="room-cards"></ul>
+
+            <div class="row-inline public-head">
+              <h2>Public maps</h2>
+            </div>
+            <p class="hint">Maps their owners chose to share. They stay up for as long as their room does.</p>
+            <ul id="public-list" class="room-cards"></ul>
           </section>
 
           <aside class="lobby-side">
@@ -104,8 +110,10 @@
 
         <section id="rooms">
           <h2>Collaborate</h2>
+          <div id="public-banner" class="hidden"></div>
+
           <div id="local-share" class="hidden">
-            <p class="hint">You are looking at a map on your own computer. Nobody else can see it.</p>
+            <p id="local-share-hint" class="hint">You are looking at a map on your own computer. Nobody else can see it.</p>
             <button id="share-local" class="primary">Start a room with this map</button>
           </div>
 
@@ -148,6 +156,18 @@
               <ul id="cp-list" class="list"></ul>
               <div id="cp-review" class="hidden"></div>
             </details>
+            <details id="public-panel" class="hidden">
+              <summary>Public map</summary>
+              <p class="hint">
+                Listing the map in Public maps lets anyone view it, and download it if the license
+                allows, even without the room password. Chat, editing and history stay private.
+              </p>
+              <label class="check"><input id="public-on" type="checkbox" /> List this map in Public maps</label>
+              <label class="row">License <select id="public-license"></select></label>
+              <label class="row">Credit <input id="public-author" type="text" maxlength="40" placeholder="Your name" /></label>
+              <button id="public-save" class="primary">Save</button>
+            </details>
+            <p id="public-note" class="hint hidden"></p>
             <div id="chat">
               <ul id="chat-log"></ul>
               <form id="chat-form">

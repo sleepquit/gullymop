@@ -8,7 +8,9 @@ import type { WebSocket } from "ws";
 import {
   INIT_ORIGIN,
   createStarterMap,
+  docFormat,
   initDocFromMap,
+  roots,
   textureManifest,
   toMapDoc,
   type TextureEntry,
@@ -70,6 +72,8 @@ export interface RoomMeta {
   chat?: ChatMessage[];
   /** Saved copies of the map, oldest first. */
   checkpoints?: CheckpointInfo[];
+  /** Set when the owner lists the map in the public maps list. */
+  publicMap?: PublicInfo;
 }
 
 export interface ConnInfo {
@@ -94,6 +98,8 @@ export interface RoomSummary {
   expiresAt: number | null;
   /** Persisted by an admin: never expires. */
   pinned: boolean;
+  /** Present when the map is listed in public maps. */
+  publicMap: { license: string; author: string } | null;
 }
 
 export class RoomError extends Error {
@@ -156,6 +162,36 @@ export interface CreateRoomInput {
   maxEditors?: number | undefined;
   listed?: boolean | undefined;
   mapText?: string | undefined;
+  /** If the name is taken, add " 2", " 3"... instead of refusing. */
+  autoNumber?: boolean | undefined;
+}
+
+/** What makes two room names "the same": ignoring case and extra spaces. */
+export const nameKey = (name: string): string => name.trim().replace(/\s+/g, " ").toLowerCase();
+
+export interface PublicInfo {
+  license: string;
+  /** Credit line shown with the map (and in the downloaded file). */
+  author: string;
+  publishedAt: number;
+}
+
+export interface PublicMapSummary {
+  id: string;
+  name: string;
+  author: string;
+  license: string;
+  format: string;
+  entities: number;
+  brushes: number;
+  textures: number;
+  hasPassword: boolean;
+  editors: number;
+  maxEditors: number;
+  lastActivity: number;
+  expiresAt: number | null;
+  pinned: boolean;
+  publishedAt: number;
 }
 
 export function cleanName(raw: unknown, fallback: string, max = 60): string {
@@ -265,12 +301,14 @@ export class RoomManager {
       map = createStarterMap();
     }
 
+    const name = this.availableName(cleanName(input.name, "Untitled room"), input.autoNumber === true);
+
     const id = randomBytes(5).toString("hex");
     const ownerKey = newToken();
     const now = Date.now();
     const meta: RoomMeta = {
       id,
-      name: cleanName(input.name, "Untitled room"),
+      name,
       createdAt: now,
       lastActivity: now,
       maxEditors: Math.max(1, Math.min(input.maxEditors ?? 4, this.config.maxEditorsLimit)),
@@ -306,6 +344,7 @@ export class RoomManager {
       createdAt: meta.createdAt,
       lastActivity: meta.lastActivity,
       pinned: meta.pinned,
+      publicMap: meta.publicMap ? { license: meta.publicMap.license, author: meta.publicMap.author } : null,
       expiresAt: meta.pinned ? null : meta.lastActivity + this.config.idleDays * 86_400_000,
     };
   }
@@ -442,6 +481,62 @@ export class RoomManager {
   /** Deletes uploaded files no room uses any more (and that are at least an hour old). */
   collectBlobs(now = Date.now(), minAgeMs = 3_600_000): number {
     return this.blobs.collect(this.referencedHashes(), minAgeMs, now);
+  }
+
+  nameTaken(name: string): boolean {
+    const key = nameKey(name);
+    return [...this.rooms.values()].some((r) => nameKey(r.meta.name) === key);
+  }
+
+  /** The name to use: itself if free; otherwise numbered (when allowed) or a 409 error. */
+  private availableName(name: string, autoNumber: boolean): string {
+    if (!this.nameTaken(name)) return name;
+    if (!autoNumber) throw new RoomError(409, `A room called “${name}” already exists. Pick a different name.`);
+    for (let n = 2; n < 1000; n++) {
+      const candidate = `${name.slice(0, 55)} ${n}`;
+      if (!this.nameTaken(candidate)) return candidate;
+    }
+    throw new RoomError(409, "Could not find a free name for this room.");
+  }
+
+  /** Lists or unlists the room's map in public maps. */
+  setPublic(room: Room, info: { license: string; author: string } | null): void {
+    if (info) {
+      room.meta.publicMap = { license: info.license, author: info.author, publishedAt: room.meta.publicMap?.publishedAt ?? Date.now() };
+    } else {
+      delete room.meta.publicMap;
+    }
+    this.saveNow(room);
+  }
+
+  publicSummary(room: Room): PublicMapSummary | null {
+    const pub = room.meta.publicMap;
+    if (!pub) return null;
+    const r = roots(room.doc);
+    return {
+      id: room.meta.id,
+      name: room.meta.name,
+      author: pub.author,
+      license: pub.license,
+      format: docFormat(room.doc),
+      entities: r.entities.size,
+      brushes: r.primitives.size,
+      textures: textureManifest(room.doc).size,
+      hasPassword: Boolean(room.meta.passwordHash),
+      editors: room.editorIds().size,
+      maxEditors: room.meta.maxEditors,
+      lastActivity: room.meta.lastActivity,
+      expiresAt: room.meta.pinned ? null : room.meta.lastActivity + this.config.idleDays * 86_400_000,
+      pinned: room.meta.pinned,
+      publishedAt: pub.publishedAt,
+    };
+  }
+
+  listPublic(): PublicMapSummary[] {
+    return [...this.rooms.values()]
+      .map((r) => this.publicSummary(r))
+      .filter((p): p is PublicMapSummary => p !== null)
+      .sort((a, b) => b.lastActivity - a.lastActivity);
   }
 
   /** Admin: keep a room forever (or let it expire again). */

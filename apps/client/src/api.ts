@@ -13,6 +13,7 @@ export interface RoomSummary {
   lastActivity: number;
   expiresAt: number | null;
   pinned: boolean;
+  publicMap: { license: string; author: string } | null;
 }
 
 export interface JoinResult {
@@ -45,8 +46,19 @@ export const listRooms = (): Promise<{ rooms: RoomSummary[] }> => call("GET", "/
 
 export const getRoom = (roomId: string): Promise<{ room: RoomSummary }> => call("GET", `/api/rooms/${roomId}`);
 
-export const getServerConfig = (): Promise<{ idleDays: number; maxEditorsLimit: number; allowUnlisted: boolean }> =>
-  call("GET", "/api/config");
+export interface License {
+  id: string;
+  label: string;
+  url: string;
+  download: boolean;
+}
+
+export const getServerConfig = (): Promise<{
+  idleDays: number;
+  maxEditorsLimit: number;
+  allowUnlisted: boolean;
+  licenses: License[];
+}> => call("GET", "/api/config");
 
 export const createRoom = (input: {
   name: string;
@@ -54,6 +66,7 @@ export const createRoom = (input: {
   maxEditors?: number;
   listed?: boolean;
   mapText?: string;
+  autoNumber?: boolean;
 }): Promise<{ room: RoomSummary; ownerKey: string }> => call("POST", "/api/rooms", input);
 
 export const joinRoom = (
@@ -120,3 +133,44 @@ export const adminPin = (roomId: string, pinned: boolean): Promise<{ room: RoomS
   call("POST", `/api/admin/rooms/${roomId}/pin`, { pinned }, ADMIN);
 export const adminDeleteRoom = (roomId: string): Promise<{ deleted: boolean }> =>
   call("DELETE", `/api/admin/rooms/${roomId}`, undefined, ADMIN);
+
+// ---- public maps ------------------------------------------------------------------
+
+export interface PublicMapSummary {
+  id: string;
+  name: string;
+  author: string;
+  license: string;
+  format: string;
+  entities: number;
+  brushes: number;
+  textures: number;
+  hasPassword: boolean;
+  editors: number;
+  maxEditors: number;
+  lastActivity: number;
+  expiresAt: number | null;
+  pinned: boolean;
+  publishedAt: number;
+}
+
+export const listPublicMaps = (): Promise<{ maps: PublicMapSummary[] }> => call("GET", "/api/public");
+
+export const getPublicMap = (
+  id: string,
+): Promise<{ map: PublicMapSummary; doc: import("@gullymop/mapcore").MapDoc; textures: Record<string, { hash: string; ext: string }> }> =>
+  call("GET", `/api/public/${id}`);
+
+export async function fetchPublicTexture(id: string, hash: string): Promise<Blob> {
+  const res = await fetch(`/api/public/${id}/textures/${hash}`);
+  if (!res.ok) throw new ApiError(res.status, `Could not load texture (${res.status})`);
+  return res.blob();
+}
+
+/** Lists or unlists a room's map. Needs the owner key, or a signed-in admin. */
+export const setPublicMap = (
+  roomId: string,
+  ownerKey: string | undefined,
+  body: { enabled: boolean; license?: string; author?: string },
+): Promise<{ room: RoomSummary }> =>
+  call("PUT", `/api/rooms/${roomId}/public`, body, { ...(ownerKey ? { "X-Owner-Key": ownerKey } : {}), ...ADMIN });

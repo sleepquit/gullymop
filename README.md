@@ -79,6 +79,12 @@ are outlined in their color. **Download .map** exports the current map.
 **Room textures:** *Upload…* adds PNG, JPEG, WebP or TGA images to the room (up to 4 MB each, 500 per room, 64 MB total; the file name becomes the texture name). *Apply* puts one on the selected brushes. Uploading under an existing name, or *Replace*, swaps it for everyone at once. *Share mine* uploads the textures your map uses from your own folder. Uploads are stored once per unique file and deleted when no room uses them. **History:** *Save* stores a named checkpoint (up to 30 per room); the server also saves one automatically every 10 minutes while the map is changing, and after everyone leaves (the newest 20 are kept). Click a checkpoint to see what was deleted, changed or added since. Each item can be shown (outlined in amber at its old position) and restored or reverted on its own. *Restore all* makes the map match the checkpoint, saving a checkpoint of the current state first. Restores are normal edits, so Ctrl+Z undoes them. Checkpoints keep the texture files they need. The room panel has a chat (last 200 messages are kept with the room). Rooms expire after 7 idle days (`GULLYMOP_IDLE_DAYS`); server data lives in
 `data/` (`GULLYMOP_DATA_DIR`).
 
+### Public maps
+
+A room's creator can open **Public map** in the room panel, tick *List this map in Public maps*, pick a license and a credit line, and save. The map then appears in the lobby's *Public maps* list, where anyone can **View** it (read only, with its textures), **Download .map** if the license allows, or join the room. The listing follows the live map and disappears when the room expires or is deleted (persisted rooms stay). It is off by default, and the default license choice is *View only (no download)*. Licenses: view only, CC0, CC BY, CC BY-SA, CC BY-NC, CC BY-NC-SA (4.0). Downloaded files start with `//` comment lines naming the map, credit and license; TrenchBroom reads these fine. Public viewing works even for password rooms, so the panel says so before you save. Only the creator's browser (it holds the owner key) or a signed-in admin can change this; admins can unlist from the dashboard.
+
+Room names are unique (ignoring case and extra spaces). A name frees up when its room is deleted or expires. If you leave the name blank you get "<your name>'s room", numbered if that is taken.
+
 ### Admin
 
 Admins can persist rooms (so they never expire) and delete any room. Accounts are created on the server, not through the website:
