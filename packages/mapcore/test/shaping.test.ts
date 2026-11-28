@@ -83,6 +83,69 @@ describe("transforms", () => {
   });
 });
 
+describe("Standard-format texture lock", () => {
+  const apply = (a: ReturnType<typeof about>, p: Vec3): Vec3 => [
+    a.m[0] * p[0] + a.m[1] * p[1] + a.m[2] * p[2] + a.t[0],
+    a.m[3] * p[0] + a.m[4] * p[1] + a.m[5] * p[2] + a.t[1],
+    a.m[6] * p[0] + a.m[7] * p[1] + a.m[8] * p[2] + a.t[2],
+  ];
+  const coords = (b: Brush, faceIndex: number, p: Vec3): [number, number] => {
+    const g = computeBrushGeometry(b);
+    return faceTexCoords(b.faces[faceIndex]!, g.faces[faceIndex]!.plane!.normal, p, size);
+  };
+
+  const transforms = [rotationMatrix(2, 30), rotationMatrix(0, 30), rotationMatrix(1, 90), scaleMatrix([2, 1, 0.5])];
+  const aligned = (rotation: number): Brush => {
+    const brush = createBoxBrush([0, 0, 0], [64, 64, 64], "t", { format: "standard" });
+    return { ...brush, faces: brush.faces.map((f) => withAttributes(f, { offsetX: 5, offsetY: -3, scaleX: 0.5, scaleY: 2, rotation })) };
+  };
+
+  it("keeps unrotated textures exactly in place through turns and scaling, at every corner", () => {
+    const start = aligned(0);
+    const g = computeBrushGeometry(start);
+    for (const m of transforms) {
+      const a = about([10, 20, 30], m);
+      const t = transformBrush(start, a, true);
+      expect(t.faces.every((f) => f.uv.type === "standard")).toBe(true);
+      start.faces.forEach((_, i) => {
+        for (const p of g.faces[i]!.vertices) {
+          const [s0, t0] = coords(start, i, p);
+          const [s1, t1] = coords(t, i, apply(a, p));
+          expect(s1).toBeCloseTo(s0, 3);
+          expect(t1).toBeCloseTo(t0, 3);
+        }
+      });
+    }
+  });
+
+  it("keeps rotated textures pinned at a corner and close elsewhere (Standard cannot hold a skew)", () => {
+    const start = aligned(15);
+    const g = computeBrushGeometry(start);
+    for (const m of transforms) {
+      const a = about([10, 20, 30], m);
+      const t = transformBrush(start, a, true);
+      start.faces.forEach((f, i) => {
+        const [s0, t0] = coords(start, i, f.points[0]);
+        const [s1, t1] = coords(t, i, apply(a, f.points[0]));
+        expect(s1).toBeCloseTo(s0, 4);
+        expect(t1).toBeCloseTo(t0, 4);
+        // Within a texture's width across the whole face (it would slide by many without the lock).
+        for (const p of g.faces[i]!.vertices) {
+          const [s2, t2] = coords(start, i, p);
+          const [s3, t3] = coords(t, i, apply(a, p));
+          expect(Math.abs(s3 - s2) + Math.abs(t3 - t2)).toBeLessThan(1.5);
+        }
+      });
+    }
+  });
+
+  it("still gives a sensible alignment for shearing (approximate)", () => {
+    const brush = createBoxBrush([0, 0, 0], [64, 64, 64], "t", { format: "standard" });
+    const t = transformBrush(brush, about([0, 0, 0], shearMatrix(0, 2, 0.5)), true);
+    for (const f of t.faces) expect(Number.isFinite(f.scaleX) && Number.isFinite(f.scaleY) && Number.isFinite(f.rotation)).toBe(true);
+  });
+});
+
 describe("convex hull and vertex editing", () => {
   it("rebuilds a box from its corners, keeping textures on matching planes", () => {
     const b = box([0, 0, 0], [32, 32, 32], "wall");

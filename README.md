@@ -132,7 +132,9 @@ volume. Esc cancels a drag, then the tool, then the selection.
   selection). It gets the current texture and goes into the current layer.
 - *Move:* drag a selected object (3D: Alt for up and down; Shift keeps to one
   axis), arrow keys and Page Up/Down, or *Move by* in the info bar. Ctrl +
-  drag or Ctrl + arrow duplicates and moves. Texture lock is on.
+  drag or Ctrl + arrow duplicates and moves. Texture lock is on (exact in Valve maps;
+  in Standard maps as close as the format allows, exact unless a rotated
+  texture is squashed unevenly).
 - *Extrude:* Shift + drag a face of a selected brush (the face under the
   cursor is outlined in yellow; in 2D, the edge nearest the cursor). Add Ctrl
   to make a new brush instead (dragging inward splits the brush there); use

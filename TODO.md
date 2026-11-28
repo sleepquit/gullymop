@@ -23,7 +23,7 @@ face selection and texture alignment, layers, groups, hide/isolate, select
 touching/inside/tall, replace texture, smart flags and color editors,
 context menu, paste at the mouse, undo restoring the selection, entity
 link lines, selection dimensions in 2D, select by line number, move camera
-to, point and portal files, group bounds, extrude split, sliding faces, Sweep tool.
+to, point and portal files, group bounds, extrude split, sliding faces, Sweep tool, Standard-format texture lock.
 
 Still to do, roughly in order of how much TrenchBroom users will miss them:
 
@@ -31,8 +31,6 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
   dragging and the info bar place it today).
 - UV editor view in the Face tab (dragging the texture on a picture of the
   face); justify buttons; texture alignment shortcuts in 2D views.
-- Standard-format texture lock for rotation, scale and shear (Valve is exact;
-  Standard faces keep their alignment numbers, so the texture slides).
 - Linked groups; renaming groups from the Map tab.
 - Camera bookmarks.
 - Model display for point entities; map bounds.

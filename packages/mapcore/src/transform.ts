@@ -151,8 +151,65 @@ export function transformFace(face: Face, a: Affine, textureLock: boolean): Face
       const { u, v } = paraxialAxes(plane.normal, face.rotation, face.scaleX, face.scaleY);
       out.uv = { type: "standard", offsetX: clean(face.uv.offsetX - dot(a.t, u)), offsetY: clean(face.uv.offsetY - dot(a.t, v)) };
     }
+  } else {
+    const t = transformStandardUV(face, out, a);
+    if (t) Object.assign(out, t);
   }
   return out;
+}
+
+/**
+ * Texture lock for Standard faces under rotation, scaling and shearing (after
+ * TrenchBroom's paraxial transform). The exact texture axes are transformed as
+ * for Valve faces, then expressed as the closest rotation and scales the new
+ * face's axis-aligned projection can hold; offsets are matched at a corner so
+ * the texture stays put there. Exact for turns that keep the face on its
+ * projection axis and for axis-aligned scaling; shearing is approximated.
+ */
+function transformStandardUV(face: Face, moved: Face, a: Affine): Pick<Face, "uv" | "rotation" | "scaleX" | "scaleY"> | null {
+  if (face.uv.type !== "standard") return null;
+  const oldPlane = facePlane(face);
+  const newPlane = facePlane(moved);
+  const inv = inverseTranspose3(a.m);
+  if (!oldPlane || !newPlane || !inv) return null;
+  const old = paraxialAxes(oldPlane.normal, face.rotation, face.scaleX, face.scaleY);
+  // Texture coordinates follow the surface: s'(A p) = s(p), so the axes go through M^-T.
+  const wantU = mulMat3Vec(inv, old.u);
+  const wantV = mulMat3Vec(inv, old.v);
+
+  // The new face's projection drops one axis; fold that axis into the other two
+  // using the plane equation, which leaves the same values on the face.
+  const base = paraxialAxes(newPlane.normal, 0, 1, 1);
+  const k = ([0, 1, 2] as const).find((i) => base.u[i] === 0 && base.v[i] === 0);
+  if (k === undefined) return null;
+  const nk = newPlane.normal[k];
+  if (Math.abs(nk) < 1e-9) return null;
+  const fold = (w: Vec3): Vec3 => w.map((x, i) => (i === k ? 0 : x - (w[k] * newPlane.normal[i]!) / nk)) as Vec3;
+  const wu = fold(wantU);
+  const wv = fold(wantV);
+  if (dot(wu, wu) < 1e-12 || dot(wv, wv) < 1e-12) return null;
+
+  // Rotation: the turn from the base u axis to wu, in the projection's coordinates.
+  const sIdx = base.u.findIndex((x) => x !== 0);
+  const tIdx = base.v.findIndex((x) => x !== 0);
+  const bu = [base.u[sIdx]!, base.u[tIdx]!];
+  const w2 = [wu[sIdx]!, wu[tIdx]!];
+  let rotation = (Math.atan2(bu[0]! * w2[1]! - bu[1]! * w2[0]!, bu[0]! * w2[0]! + bu[1]! * w2[1]!) * 180) / Math.PI;
+  rotation = clean(Math.round(rotation * 1e4) / 1e4);
+  if (rotation <= -180) rotation += 360;
+
+  const dirs = paraxialAxes(newPlane.normal, rotation, 1, 1);
+  const scaleX = clean(dot(dirs.u, dirs.u) / dot(wu, dirs.u));
+  const scaleY = clean(dot(dirs.v, dirs.v) / dot(wv, dirs.v));
+  if (!Number.isFinite(scaleX) || !Number.isFinite(scaleY) || scaleX === 0 || scaleY === 0) return null;
+
+  // Offsets: the first corner keeps its texture coordinates.
+  const now = paraxialAxes(newPlane.normal, rotation, scaleX, scaleY);
+  const p = face.points[0];
+  const q = moved.points[0];
+  const offsetX = clean(dot(p, old.u) + face.uv.offsetX - dot(q, now.u));
+  const offsetY = clean(dot(p, old.v) + face.uv.offsetY - dot(q, now.v));
+  return { uv: { type: "standard", offsetX, offsetY }, rotation, scaleX, scaleY };
 }
 
 /** Transforms a brush (ids are kept). */
