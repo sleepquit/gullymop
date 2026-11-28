@@ -18,6 +18,7 @@ export const CONTENT_TYPES: Record<ImageExt, string> = {
 };
 
 const HASH = /^[0-9a-f]{64}$/;
+const isExt = (ext: string): ext is ImageExt => Object.prototype.hasOwnProperty.call(CONTENT_TYPES, ext);
 export const isHash = (s: string): boolean => HASH.test(s);
 
 /** Works out the image type from the file's own bytes (never from its name, except TGA which has no signature). */
@@ -80,8 +81,9 @@ export class BlobStore {
     return hash;
   }
 
+  /** The extension comes from the shared document, so it is never trusted as a path. */
   has(hash: string, ext: string): boolean {
-    return isHash(hash) && existsSync(this.file(hash, ext));
+    return isHash(hash) && isExt(ext) && existsSync(this.file(hash, ext));
   }
 
   read(hash: string, ext: string): Buffer | null {

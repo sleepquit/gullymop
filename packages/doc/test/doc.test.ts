@@ -280,3 +280,88 @@ describe("texture manifest", () => {
     expect(toMapDoc(doc)).toEqual(before);
   });
 });
+
+describe("history: diff and restore", () => {
+  async function setup() {
+    const Y = await import("yjs");
+    const api = await import("../src/index");
+    const { parseMap } = await import("@gullymop/mapcore");
+    const text = readFileSync(join(__dirname, "../../mapcore/test/fixtures/valve-layers.map"), "utf8");
+    const doc = new Y.Doc();
+    api.initDocFromMap(doc, parseMap(text));
+    const checkpoint = structuredClone(api.toMapDoc(doc)); // what a stored checkpoint holds
+    return { Y, api, doc, checkpoint };
+  }
+
+  it("finds nothing when nothing changed", async () => {
+    const { api, doc, checkpoint } = await setup();
+    expect(api.isEmptyDiff(api.diffAgainst(api.toMapDoc(doc), checkpoint))).toBe(true);
+  });
+
+  it("reports deleted, added and changed items", async () => {
+    const { api, doc, checkpoint } = await setup();
+    const world = checkpoint.entities[0]!;
+    const brush = world.primitives[0]!;
+    const point = checkpoint.entities[2]!;
+    api.deleteBrushes(doc, [brush.id]);
+    api.deleteEntities(doc, [point.id]);
+    api.setProperty(doc, checkpoint.entities[1]!.id, "extra", "1");
+    api.addEntity(doc, { id: "new-ent", properties: [["classname", "info_null"]], primitives: [] });
+
+    const diff = api.diffAgainst(api.toMapDoc(doc), checkpoint);
+    expect(diff.removed.map((e) => e.id)).toEqual([point.id]);
+    expect(diff.added).toEqual([{ id: "new-ent", classname: "info_null" }]);
+    const worldChange = diff.changed.find((c) => c.id === world.id)!;
+    expect(worldChange.removedPrimitives.map((p) => p.id)).toEqual([brush.id]);
+    expect(diff.changed.find((c) => c.id === checkpoint.entities[1]!.id)?.propsChanged).toBe(true);
+  });
+
+  it("restores one deleted brush without touching other work", async () => {
+    const { api, doc, checkpoint } = await setup();
+    const world = checkpoint.entities[0]!;
+    const brush = world.primitives[0]!;
+    api.deleteBrushes(doc, [brush.id]);
+    api.setProperty(doc, checkpoint.entities[1]!.id, "extra", "kept");
+    const diff = api.diffAgainst(api.toMapDoc(doc), checkpoint);
+    api.restorePrimitives(doc, world.id, diff.changed.find((c) => c.id === world.id)!.removedPrimitives);
+    const now = api.toMapDoc(doc);
+    expect(now.entities[0]!.primitives.map((p) => p.id)).toContain(brush.id);
+    expect(JSON.stringify(now.entities[0]!.primitives.find((p) => p.id === brush.id))).toBe(JSON.stringify(brush));
+    expect(now.entities[1]!.properties.find(([k]) => k === "extra")?.[1]).toBe("kept");
+  });
+
+  it("reverts a moved brush and changed properties", async () => {
+    const { api, doc, checkpoint } = await setup();
+    const world = checkpoint.entities[0]!;
+    const brush = world.primitives[0]!;
+    const light = checkpoint.entities[1]!;
+    api.moveBrushes(doc, [brush.id], [64, 0, 0]);
+    api.setProperty(doc, light.id, "light", "1");
+    const diff = api.diffAgainst(api.toMapDoc(doc), checkpoint);
+    const wc = diff.changed.find((c) => c.id === world.id)!;
+    expect(wc.changedPrimitives.map((p) => p.id)).toEqual([brush.id]);
+    api.restorePrimitives(doc, world.id, wc.changedPrimitives);
+    api.restoreProperties(doc, checkpoint.entities.find((e) => e.id === light.id)!);
+    expect(api.isEmptyDiff(api.diffAgainst(api.toMapDoc(doc), checkpoint))).toBe(true);
+  });
+
+  it("restoreAll makes the map match, in a single undo step, and never removes the worldspawn", async () => {
+    const { Y, api, doc, checkpoint } = await setup();
+    const undo = api.createUndoManager(doc);
+    const world = checkpoint.entities[0]!;
+    api.deleteEntities(doc, [checkpoint.entities[2]!.id]);
+    api.moveBrushes(doc, [world.primitives[0]!.id], [8, 8, 0]);
+    api.addEntity(doc, { id: "junk", properties: [["classname", "info_null"]], primitives: [] });
+    api.addBrush(doc, world.id, { ...structuredClone(world.primitives[0]!), id: "junk-brush" } as any);
+    undo.stopCapturing();
+
+    api.restoreAll(doc, checkpoint);
+    expect(api.isEmptyDiff(api.diffAgainst(api.toMapDoc(doc), checkpoint))).toBe(true);
+    expect(api.toMapDoc(doc).entities[0]!.properties.find(([k]) => k === "classname")?.[1]).toBe("worldspawn");
+
+    undo.undo(); // one step puts the junk back
+    const after = api.diffAgainst(api.toMapDoc(doc), checkpoint);
+    expect(after.added.map((a) => a.id)).toContain("junk");
+    void Y;
+  });
+});

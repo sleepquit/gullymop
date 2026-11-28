@@ -88,3 +88,16 @@ export async function fetchTexture(roomId: string, ticket: string, hash: string)
   if (!res.ok) throw new ApiError(res.status, `Could not load texture (${res.status})`);
   return res.blob();
 }
+
+export interface CheckpointSummary {
+  id: string;
+  at: number;
+  label: string;
+  auto: boolean;
+  by: string;
+  bytes: number;
+}
+
+export async function authed<T>(method: string, path: string, ticket: string, body?: unknown): Promise<T> {
+  return call<T>(method, path, body, { Authorization: `Bearer ${ticket}` });
+}

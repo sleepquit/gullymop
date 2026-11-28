@@ -32,3 +32,13 @@ export {
   textureManifest,
   type TextureEntry,
 } from "./textures";
+export {
+  diffAgainst,
+  isEmptyDiff,
+  restoreAll,
+  restoreEntities,
+  restorePrimitives,
+  restoreProperties,
+  type EntityChange,
+  type HistoryDiff,
+} from "./history";

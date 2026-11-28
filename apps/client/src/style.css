@@ -380,3 +380,37 @@ button.small {
 #chat-input {
   width: 100%;
 }
+
+#cp-list li.selected {
+  background: var(--panel-2);
+  outline: 1px solid var(--accent);
+}
+#cp-review {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+}
+#cp-review .head {
+  color: var(--muted);
+}
+#cp-review ul {
+  margin: 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+#cp-review li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#cp-review li .name {
+  flex: 1 1 100%;
+}
+button.danger {
+  border-color: var(--error);
+  color: var(--error);
+}

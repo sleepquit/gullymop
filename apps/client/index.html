@@ -94,6 +94,16 @@
                 a file with the same name replaces that texture for everyone.
               </p>
             </details>
+            <details id="history" open>
+              <summary>History <span id="cp-count" class="count"></span></summary>
+              <div class="row-inline">
+                <input id="cp-label" type="text" maxlength="60" placeholder="Checkpoint name (optional)" />
+                <button id="cp-save">Save</button>
+              </div>
+              <p class="hint">Rooms also save a checkpoint automatically every 10 minutes while something is changing.</p>
+              <ul id="cp-list" class="list"></ul>
+              <div id="cp-review" class="hidden"></div>
+            </details>
             <div id="chat">
               <ul id="chat-log"></ul>
               <form id="chat-form">

@@ -11,7 +11,7 @@ import {
   type TextureEntry,
 } from "@gullymop/doc";
 import type { MapDoc } from "@gullymop/mapcore";
-import { fetchTexture, joinRoom, uploadTexture, type RoomSummary, type UploadedTexture } from "./api";
+import { authed, fetchTexture, joinRoom, uploadTexture, type CheckpointSummary, type RoomSummary, type UploadedTexture } from "./api";
 
 /** What each person shares with everyone else through Yjs awareness. */
 export interface PresenceState {
@@ -186,6 +186,24 @@ export class Session {
 
   upload(name: string, file: Blob, ext: string): Promise<UploadedTexture> {
     return uploadTexture(this.roomId, this.ticket, name, file, ext);
+  }
+
+  async listCheckpoints(): Promise<CheckpointSummary[]> {
+    return (await authed<{ checkpoints: CheckpointSummary[] }>("GET", `/api/rooms/${this.roomId}/checkpoints`, this.ticket)).checkpoints;
+  }
+
+  async createCheckpoint(label: string): Promise<CheckpointSummary | null> {
+    return (
+      await authed<{ checkpoint: CheckpointSummary | null }>("POST", `/api/rooms/${this.roomId}/checkpoints`, this.ticket, { label })
+    ).checkpoint;
+  }
+
+  getCheckpoint(id: string): Promise<{ checkpoint: CheckpointSummary; map: MapDoc; textures: Record<string, TextureEntry> }> {
+    return authed("GET", `/api/rooms/${this.roomId}/checkpoints/${id}`, this.ticket);
+  }
+
+  async deleteCheckpoint(id: string): Promise<void> {
+    await authed("DELETE", `/api/rooms/${this.roomId}/checkpoints/${id}`, this.ticket);
   }
 
   /** Sends a chat line. Returns false if the connection is down. */

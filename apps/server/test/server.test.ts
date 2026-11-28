@@ -475,6 +475,24 @@ describe("texture uploads", () => {
     expect((await download(room.id, tk, second.body.hash)).status).toBe(200);
   });
 
+  it("never reads outside the blob folder, even if the shared list holds a hostile extension", async () => {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(dir, "secret.txt"), "top secret");
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const up = await upload(room.id, tk, "wall", PNG);
+    const live = server.manager.get(room.id)!;
+    const map = live.doc.getMap("textures");
+    map.set("evil", { hash: up.body.hash, ext: "/../../secret.txt", bytes: 1, by: "x", at: 1 });
+    const res = await download(room.id, tk, up.body.hash);
+    // the honest entry still works; the hostile one must not be served
+    expect(res.status).toBe(200);
+    map.delete("wall");
+    expect((await download(room.id, tk, up.body.hash)).status).toBe(404);
+    expect(server.manager.blobs.has(up.body.hash, "/../../secret.txt")).toBe(false);
+    expect(server.manager.blobs.read(up.body.hash, "../../secret.txt")).toBeNull();
+  });
+
   it("collects files when their room is deleted", async () => {
     const { room, ownerKey } = await createRoom();
     const tk = await ticket(room.id);
@@ -504,5 +522,127 @@ describe("texture uploads", () => {
     server = await startIn(dir);
     const tk2 = await ticket(room.id);
     expect((await download(room.id, tk2, up.body.hash)).status).toBe(200);
+  });
+});
+
+describe("checkpoints", () => {
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+
+  async function ticket(roomId: string, opts: { spectate?: boolean; name?: string } = {}) {
+    const res = await api("POST", `/api/rooms/${roomId}/join`, {
+      name: opts.name ?? "Saver",
+      clientId: `cp-${Math.random().toString(36).slice(2, 12)}`,
+      ...(opts.spectate ? { spectate: true } : {}),
+    });
+    return res.body.ticket as string;
+  }
+  const auth = (tk: string) => ({ Authorization: `Bearer ${tk}` });
+
+  it("saves, lists (newest first) and returns a checkpoint with ids intact", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id, { name: "Ann" });
+    const made = await api("POST", `/api/rooms/${room.id}/checkpoints`, { label: "  before the big change " }, auth(tk));
+    expect(made.status).toBe(201);
+    expect(made.body.checkpoint).toMatchObject({ label: "before the big change", auto: false, by: "Ann" });
+    expect(JSON.stringify(made.body)).not.toMatch(/digest|hashes/);
+
+    const live = toMapDoc(server.manager.get(room.id)!.doc);
+    await api("POST", `/api/rooms/${room.id}/checkpoints`, { label: "second" }, auth(tk));
+    const list = await api("GET", `/api/rooms/${room.id}/checkpoints`, undefined, auth(tk));
+    expect(list.body.checkpoints.map((c: any) => c.label)).toEqual(["second", "before the big change"]);
+
+    const one = await api("GET", `/api/rooms/${room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(tk));
+    expect(one.status).toBe(200);
+    expect(one.body.map.entities.map((e: any) => e.id)).toEqual(live.entities.map((e) => e.id));
+    expect(one.body.map.entities[0].primitives[0].id).toBe(live.entities[0]!.primitives[0]!.id);
+  });
+
+  it("stores the map as it was, not as it is now", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const peer = await connected(room.id);
+    const made = await api("POST", `/api/rooms/${room.id}/checkpoints`, {}, auth(tk));
+    const light = toMapDoc(peer.doc).entities[1]!;
+    setProperty(peer.doc, light.id, "light", "999");
+    await waitFor(() => getProperty(toMapDoc(server.manager.get(room.id)!.doc).entities[1]!, "light") === "999");
+    const old = await api("GET", `/api/rooms/${room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(tk));
+    const props = old.body.map.entities[1].properties as Array<[string, string]>;
+    expect(props.find(([k]) => k === "light")?.[1]).not.toBe("999");
+  });
+
+  it("needs a ticket for the room; spectators can read but not change", async () => {
+    const a = await createRoom();
+    const b = await createRoom();
+    const tkA = await ticket(a.room.id);
+    const spec = await ticket(a.room.id, { spectate: true });
+    expect((await api("GET", `/api/rooms/${a.room.id}/checkpoints`)).status).toBe(401);
+    expect((await api("GET", `/api/rooms/${a.room.id}/checkpoints`, undefined, auth(await ticket(b.room.id)))).status).toBe(401);
+    const made = await api("POST", `/api/rooms/${a.room.id}/checkpoints`, {}, auth(tkA));
+    expect((await api("GET", `/api/rooms/${a.room.id}/checkpoints`, undefined, auth(spec))).status).toBe(200);
+    expect((await api("POST", `/api/rooms/${a.room.id}/checkpoints`, {}, auth(spec))).status).toBe(403);
+    expect((await api("DELETE", `/api/rooms/${a.room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(spec))).status).toBe(403);
+    expect((await api("DELETE", `/api/rooms/${a.room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(tkA))).status).toBe(200);
+    expect((await api("GET", `/api/rooms/${a.room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(tkA))).status).toBe(404);
+  });
+
+  it("saves automatic checkpoints only when something changed, and keeps the newest 20", async () => {
+    const { room } = await createRoom();
+    const live = server.manager.get(room.id)!;
+    const t0 = Date.now();
+    expect(server.manager.autoCheckpoints(t0 + 11 * 60_000)).toEqual([room.id]); // first one
+    live.meta.lastActivity = t0 + 12 * 60_000;
+    expect(server.manager.autoCheckpoints(t0 + 25 * 60_000)).toEqual([]); // unchanged map
+    expect(live.meta.checkpoints).toHaveLength(1);
+
+    const peer = await connected(room.id);
+    for (let i = 0; i < 22; i++) {
+      setProperty(peer.doc, toMapDoc(peer.doc).entities[1]!.id, "light", String(i));
+      await waitFor(() => getProperty(toMapDoc(live.doc).entities[1]!, "light") === String(i));
+      live.meta.lastActivity = Date.now() + (i + 1) * 60_000_000; // after the last checkpoint
+      server.manager.autoCheckpoints(Date.now() + (i + 1) * 60_000_000 + 11 * 60_000);
+    }
+    expect(live.meta.checkpoints!.filter((c) => c.auto)).toHaveLength(20);
+  });
+
+  it("limits manual checkpoints", async () => {
+    const { room } = await createRoom();
+    const live = server.manager.get(room.id)!;
+    for (let i = 0; i < 30; i++) server.manager.createCheckpoint(live, { label: `c${i}`, auto: false, by: "t" });
+    expect(() => server.manager.createCheckpoint(live, { auto: false, by: "t" })).toThrow(/30/);
+    server.manager.createCheckpoint(live, { auto: true, by: "auto" }); // automatic ones are separate
+  });
+
+  it("keeps textures a checkpoint needs, and removes everything with the room", async () => {
+    const { room, ownerKey } = await createRoom();
+    const tk = await ticket(room.id);
+    const up = await fetch(url(`/api/rooms/${room.id}/textures?name=wall`), { method: "POST", headers: auth(tk), body: new Uint8Array(PNG) });
+    const hash = ((await up.json()) as any).hash as string;
+    await api("POST", `/api/rooms/${room.id}/checkpoints`, {}, auth(tk));
+    const live = server.manager.get(room.id)!;
+    live.doc.getMap("textures").delete("wall"); // texture dropped from the live room
+
+    expect(server.manager.collectBlobs(Date.now() + 2 * 3_600_000)).toBe(0); // the checkpoint still needs it
+    expect(server.manager.blobs.has(hash, "png")).toBe(true);
+
+    const { readdirSync } = await import("node:fs");
+    expect(readdirSync(join(dir, "rooms")).some((f) => f.includes(".cp."))).toBe(true);
+    await api("DELETE", `/api/rooms/${room.id}`, undefined, { "X-Owner-Key": ownerKey });
+    expect(readdirSync(join(dir, "rooms")).some((f) => f.includes(".cp."))).toBe(false);
+    expect(server.manager.collectBlobs(Date.now() + 2 * 3_600_000)).toBe(1);
+  });
+
+  it("survives a restart", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const made = await api("POST", `/api/rooms/${room.id}/checkpoints`, { label: "keep me" }, auth(tk));
+    await server.close();
+    server = await startIn(dir);
+    const tk2 = await ticket(room.id);
+    const list = await api("GET", `/api/rooms/${room.id}/checkpoints`, undefined, auth(tk2));
+    expect(list.body.checkpoints.map((c: any) => c.label)).toEqual(["keep me"]);
+    expect((await api("GET", `/api/rooms/${room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(tk2))).status).toBe(200);
   });
 });

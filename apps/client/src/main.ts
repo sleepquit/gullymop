@@ -5,8 +5,16 @@ import {
   deleteEntities,
   moveBrushes,
   moveEntities,
+  diffAgainst,
+  isEmptyDiff,
+  restoreAll,
+  restoreEntities,
+  restorePrimitives,
+  restoreProperties,
   setProperty,
+  setTextureEntry,
   setTexture,
+  type HistoryDiff,
 } from "@gullymop/doc";
 import {
   createBoxBrush,
@@ -21,8 +29,9 @@ import {
   type EntityIndex,
   type GameConfig,
   type MapDoc,
+  type Vec3,
 } from "@gullymop/mapcore";
-import { ApiError, createRoom, getServerConfig, listRooms, type RoomSummary } from "./api";
+import { ApiError, createRoom, getServerConfig, listRooms, type CheckpointSummary, type RoomSummary } from "./api";
 import { createDemoMap } from "./demo";
 import {
   emptySelection,
@@ -493,6 +502,7 @@ function queueRebuild(): void {
         }
         updatePeers();
         renderInspector();
+        if (reviewing) renderReview();
       }
     } finally {
       rebuilding = false;
@@ -603,6 +613,7 @@ function renderRoomStatus(): void {
     ($(id) as HTMLButtonElement).disabled = !canEdit();
   }
   renderTextureList();
+  renderCheckpointList();
 }
 
 async function joinRoomById(id: string, password: string | undefined, spectate = false): Promise<void> {
@@ -620,6 +631,11 @@ async function joinRoomById(id: string, password: string | undefined, spectate =
     $("chat-log").replaceChildren();
     joined.onChat = appendChat;
     joined.onTextures = syncRemoteTextures;
+    reviewing = undefined;
+    checkpoints = [];
+    renderCheckpointList();
+    $("cp-review").classList.add("hidden");
+    void refreshCheckpoints();
     textures.reset();
     syncRemoteTextures();
     viewer.onCameraChange = (pos, dir) => session?.setCamera(pos, dir);
@@ -639,6 +655,8 @@ function leaveRoom(): void {
   if (!session) return;
   session.leave();
   session = undefined;
+  reviewing = undefined;
+  viewer.setHighlight("history", null, 0);
   textures.clearRemote();
   textures.reset();
   viewer.onCameraChange = undefined;
@@ -1079,6 +1097,278 @@ $("tex-share").addEventListener("click", () => {
   }
   void uploadTextures(files);
 });
+
+
+// ---- history -----------------------------------------------------------------------
+
+interface Reviewing {
+  info: CheckpointSummary;
+  map: MapDoc;
+  textures: Record<string, { hash: string; ext: string; bytes: number; by: string; at: number }>;
+}
+let reviewing: Reviewing | undefined;
+let checkpoints: CheckpointSummary[] = [];
+let confirmRestore = false;
+let confirmTimer: ReturnType<typeof setTimeout> | undefined;
+
+function timeAgo(at: number): string {
+  const s = Math.max(0, Math.round((Date.now() - at) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+const brushes = (n: number): string => `${n} brush${n === 1 ? "" : "es"}`;
+
+async function refreshCheckpoints(): Promise<void> {
+  if (!session) return;
+  try {
+    checkpoints = await session.listCheckpoints();
+  } catch {
+    return;
+  }
+  renderCheckpointList();
+}
+
+function renderCheckpointList(): void {
+  $("cp-count").textContent = checkpoints.length > 0 ? `(${checkpoints.length})` : "";
+  ($("cp-save") as HTMLButtonElement).disabled = !canEdit();
+  const list = $("cp-list");
+  if (checkpoints.length === 0) {
+    list.replaceChildren(li("empty", "No checkpoints yet"));
+    return;
+  }
+  list.replaceChildren(
+    ...checkpoints.map((cp) => {
+      const item = li(
+        `clickable${reviewing?.info.id === cp.id ? " selected" : ""}`,
+        span("name", cp.label),
+        span("sub", `${timeAgo(cp.at)} · ${cp.auto ? "auto" : cp.by}`),
+      );
+      item.addEventListener("click", () => void openReview(cp.id));
+      return item;
+    }),
+  );
+}
+
+async function openReview(id: string): Promise<void> {
+  if (!session) return;
+  try {
+    const data = await session.getCheckpoint(id);
+    reviewing = { info: data.checkpoint, map: data.map, textures: data.textures };
+    confirmRestore = false;
+    renderCheckpointList();
+    renderReview();
+  } catch (e) {
+    notify("error", e instanceof ApiError ? e.message : errorText(e));
+  }
+}
+
+function closeReview(): void {
+  reviewing = undefined;
+  viewer.setHighlight("history", null, 0);
+  $("cp-review").classList.add("hidden");
+  renderCheckpointList();
+}
+
+function boundsOf(segments: Float32Array): { min: Vec3; max: Vec3 } | null {
+  if (segments.length < 3) return null;
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < segments.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      min[k] = Math.min(min[k]!, segments[i + k]!);
+      max[k] = Math.max(max[k]!, segments[i + k]!);
+    }
+  }
+  return { min, max };
+}
+
+/** Outlines something in amber and moves the camera to it. `from` says which copy of the map to draw from. */
+function showHistoryItem(from: MapDoc, sel: Selection): void {
+  const segments = outlineFor(from, sel, entityDefs);
+  viewer.setHighlight("history", segments, 0xffc93c);
+  const b = boundsOf(segments);
+  if (b) viewer.focusOn(b);
+}
+
+function actionButton(label: string, title: string, onClick: () => void, className = "small"): HTMLButtonElement {
+  const b = Object.assign(document.createElement("button"), { textContent: label, title, className });
+  b.disabled = !canEdit() && label !== "Show";
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/** Runs a restore as its own undo step. */
+function restoring(action: () => void): void {
+  if (!session || !canEdit()) return;
+  session.undo.stopCapturing();
+  action();
+  session.undo.stopCapturing();
+}
+
+function renderReview(): void {
+  const box = $("cp-review");
+  if (!reviewing || !currentDoc || !session) {
+    box.classList.add("hidden");
+    return;
+  }
+  const old = reviewing.map;
+  const diff: HistoryDiff = diffAgainst(currentDoc, old);
+  const items: HTMLLIElement[] = [];
+  const oldEntity = (id: string) => old.entities.find((e) => e.id === id);
+  const label = (cls: string): string => cls || "entity";
+
+  for (const e of diff.removed) {
+    const item = li("", span("name", `${label(getProperty(e, "classname") ?? "")} was deleted`));
+    item.append(
+      actionButton("Show", "Outline where it was", () => showHistoryItem(old, { entities: new Set([e.id]), brushes: new Set() })),
+      actionButton("Restore", "Bring it back", () => restoring(() => restoreEntities(session!.doc, [e]))),
+    );
+    items.push(item);
+  }
+  for (const c of diff.changed) {
+    const before = oldEntity(c.id);
+    const name = label(c.classname);
+    const brushSel = (ids: string[]): Selection => ({ entities: new Set(), brushes: new Set(ids) });
+    if (c.removedPrimitives.length > 0) {
+      const ids = c.removedPrimitives.map((p) => p.id);
+      const item = li("", span("name", `${name}: ${brushes(ids.length)} deleted`));
+      item.append(
+        actionButton("Show", "Outline where they were", () => showHistoryItem(old, brushSel(ids))),
+        actionButton("Restore", "Bring them back", () => restoring(() => restorePrimitives(session!.doc, c.id, c.removedPrimitives))),
+      );
+      items.push(item);
+    }
+    if (c.changedPrimitives.length > 0) {
+      const ids = c.changedPrimitives.map((p) => p.id);
+      const item = li("", span("name", `${name}: ${brushes(ids.length)} changed`));
+      item.append(
+        actionButton("Show", "Outline how they were", () => showHistoryItem(old, brushSel(ids))),
+        actionButton("Revert", "Put them back the way they were", () =>
+          restoring(() => restorePrimitives(session!.doc, c.id, c.changedPrimitives)),
+        ),
+      );
+      items.push(item);
+    }
+    if (c.propsChanged && before) {
+      const item = li("", span("name", `${name}: properties changed`));
+      item.append(
+        actionButton("Revert", "Put the properties back", () => restoring(() => restoreProperties(session!.doc, before))),
+      );
+      items.push(item);
+    }
+    if (c.addedPrimitiveIds.length > 0) {
+      const item = li("", span("name", `${name}: ${brushes(c.addedPrimitiveIds.length)} added since`));
+      item.append(
+        actionButton("Show", "Select them", () =>
+          setSelection({ entities: new Set(), brushes: new Set(c.addedPrimitiveIds) }),
+        ),
+      );
+      items.push(item);
+    }
+  }
+  for (const a of diff.added) {
+    const item = li("", span("name", `${label(a.classname)} added since`));
+    item.append(actionButton("Show", "Select it", () => setSelection({ entities: new Set([a.id]), brushes: new Set() })));
+    items.push(item);
+  }
+
+  const head = document.createElement("div");
+  head.className = "head";
+  head.textContent = `“${reviewing.info.label}” · ${timeAgo(reviewing.info.at)} · ${reviewing.info.auto ? "automatic" : reviewing.info.by}`;
+
+  const list = document.createElement("ul");
+  list.className = "list";
+  list.append(...(items.length > 0 ? items : [li("empty", "The map is identical to this checkpoint")]));
+
+  const restoreAllButton = actionButton(
+    confirmRestore ? "Click again to confirm" : "Restore all",
+    "Make the whole map match this checkpoint, including removing things added since. Saves a checkpoint first.",
+    () => {
+      if (!confirmRestore) {
+        confirmRestore = true;
+        clearTimeout(confirmTimer);
+        confirmTimer = setTimeout(() => {
+          confirmRestore = false;
+          renderReview();
+        }, 4000);
+        renderReview();
+        return;
+      }
+      confirmRestore = false;
+      void restoreEverything();
+    },
+    confirmRestore ? "danger" : "",
+  );
+  restoreAllButton.disabled = !canEdit() || isEmptyDiff(diff);
+
+  const download = actionButton("Download .map", "Save this checkpoint as a .map file", () => {
+    if (!reviewing) return;
+    const blob = new Blob([serializeMap(reviewing.map)], { type: "text/plain" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(reviewing.info.label || "checkpoint").replace(/[^\w.-]+/g, "_")}.map`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+  download.disabled = false;
+
+  const remove = actionButton("Delete", "Delete this checkpoint", () => {
+    const id = reviewing?.info.id;
+    if (!id || !session) return;
+    void session.deleteCheckpoint(id).then(() => {
+      closeReview();
+      return refreshCheckpoints();
+    });
+  });
+  const close = actionButton("Close", "Stop reviewing", closeReview);
+  close.disabled = false;
+
+  const buttons = document.createElement("div");
+  buttons.className = "buttons";
+  buttons.append(restoreAllButton, download, remove, close);
+
+  box.replaceChildren(head, list, buttons);
+  box.classList.remove("hidden");
+}
+
+async function restoreEverything(): Promise<void> {
+  if (!session || !reviewing || !canEdit()) return;
+  const target = reviewing;
+  try {
+    // A safety net, in case this restore was a mistake.
+    await session.createCheckpoint(`Before restoring “${target.info.label}”`.slice(0, 60));
+  } catch (e) {
+    notify("error", `Could not save a safety checkpoint, so nothing was restored: ${errorText(e)}`);
+    return;
+  }
+  restoring(() => {
+    restoreAll(session!.doc, target.map);
+    const current = session!.textureEntries();
+    for (const [name, entry] of Object.entries(target.textures)) {
+      if (current.get(name)?.hash !== entry.hash) setTextureEntry(session!.doc, name, entry);
+    }
+  });
+  await refreshCheckpoints();
+  notify("info", `Restored “${target.info.label}”. A checkpoint of the previous state was saved.`);
+}
+
+$("cp-save").addEventListener("click", async () => {
+  if (!session || !canEdit()) return;
+  const input = $<HTMLInputElement>("cp-label");
+  try {
+    await session.createCheckpoint(input.value.trim());
+    input.value = "";
+    await refreshCheckpoints();
+  } catch (e) {
+    notify("error", e instanceof ApiError ? e.message : errorText(e));
+  }
+});
+setInterval(() => {
+  if (session) void refreshCheckpoints();
+}, 30_000);
 
 // ---- property inspector ---------------------------------------------------------
 

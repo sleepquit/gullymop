@@ -1,11 +1,19 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
 import type { WebSocket } from "ws";
-import { INIT_ORIGIN, createStarterMap, initDocFromMap, textureManifest, toMapDoc } from "@gullymop/doc";
-import { parseMap } from "@gullymop/mapcore";
+import {
+  INIT_ORIGIN,
+  createStarterMap,
+  initDocFromMap,
+  textureManifest,
+  toMapDoc,
+  type TextureEntry,
+} from "@gullymop/doc";
+import { parseMap, type MapDoc } from "@gullymop/mapcore";
 import { BlobStore } from "./blobs";
 import type { ServerConfig } from "./config";
 import { hashPassword, hashToken, newToken, verifyPassword, type Role } from "./security";
@@ -17,6 +25,31 @@ export interface ChatMessage {
   name: string;
   text: string;
 }
+
+/** A saved copy of the map. The data itself lives in a compressed file next to the room. */
+export interface CheckpointInfo {
+  id: string;
+  at: number;
+  label: string;
+  auto: boolean;
+  /** Who saved it ("auto" for automatic ones). */
+  by: string;
+  /** Size of the stored file. */
+  bytes: number;
+  /** Fingerprint of the content, to skip identical automatic saves. */
+  digest: string;
+  /** Texture files this checkpoint needs, so they are kept. */
+  hashes: string[];
+}
+
+export interface CheckpointData {
+  map: MapDoc;
+  textures: Record<string, TextureEntry>;
+}
+
+export const MAX_MANUAL_CHECKPOINTS = 30;
+export const MAX_AUTO_CHECKPOINTS = 20;
+export const AUTO_CHECKPOINT_MS = 10 * 60 * 1000;
 
 export const CHAT_MAX_LENGTH = 500;
 export const CHAT_HISTORY = 200;
@@ -35,6 +68,8 @@ export interface RoomMeta {
   pinned: boolean;
   /** Recent chat, newest last. */
   chat?: ChatMessage[];
+  /** Saved copies of the map, oldest first. */
+  checkpoints?: CheckpointInfo[];
 }
 
 export interface ConnInfo {
@@ -131,6 +166,7 @@ export class RoomManager {
   private saveTimers = new Map<string, NodeJS.Timeout>();
   readonly blobs: BlobStore;
   private closed = false;
+  private checkpointTimer: NodeJS.Timeout | undefined;
   private sweeper: NodeJS.Timeout | undefined;
 
   constructor(private config: ServerConfig) {
@@ -139,6 +175,8 @@ export class RoomManager {
     this.loadAll();
     this.sweeper = setInterval(() => this.sweepExpired(), 10 * 60 * 1000);
     this.sweeper.unref();
+    this.checkpointTimer = setInterval(() => this.autoCheckpoints(), 60 * 1000);
+    this.checkpointTimer.unref();
   }
 
   private get roomsDir(): string {
@@ -290,6 +328,7 @@ export class RoomManager {
     this.rooms.delete(id);
     room.doc.destroy();
     for (const ext of ["json", "ydoc"]) rmSync(join(this.roomsDir, `${id}.${ext}`), { force: true });
+    for (const cp of room.meta.checkpoints ?? []) rmSync(this.checkpointPath(id, cp.id), { force: true });
     return true;
   }
 
@@ -308,11 +347,91 @@ export class RoomManager {
     return removed;
   }
 
+  private checkpointPath(roomId: string, cpId: string): string {
+    return join(this.roomsDir, `${roomId}.cp.${cpId}.json.gz`);
+  }
+
+  /**
+   * Saves a copy of the map now. Automatic saves are skipped when nothing changed
+   * since the last checkpoint. Returns null when skipped.
+   */
+  createCheckpoint(room: Room, opts: { label?: string; auto: boolean; by: string }): CheckpointInfo | null {
+    const list = (room.meta.checkpoints ??= []);
+    if (!opts.auto && list.filter((c) => !c.auto).length >= MAX_MANUAL_CHECKPOINTS) {
+      throw new RoomError(409, `A room can hold ${MAX_MANUAL_CHECKPOINTS} saved checkpoints. Delete one first.`);
+    }
+    const map = toMapDoc(room.doc);
+    const textures = Object.fromEntries(textureManifest(room.doc));
+    const json = JSON.stringify({ map, textures } satisfies CheckpointData);
+    const digest = createHash("sha256").update(json).digest("hex");
+    if (opts.auto && list.at(-1)?.digest === digest) return null;
+
+    const gz = gzipSync(json);
+    const id = randomBytes(6).toString("hex");
+    this.writeAtomic(this.checkpointPath(room.meta.id, id), gz);
+    const info: CheckpointInfo = {
+      id,
+      at: Date.now(),
+      label: cleanName(opts.label, opts.auto ? "Automatic" : "Checkpoint", 60),
+      auto: opts.auto,
+      by: opts.by,
+      bytes: gz.length,
+      digest,
+      hashes: [...new Set(Object.values(textures).map((t) => t.hash))],
+    };
+    list.push(info);
+
+    // Keep only the newest automatic ones.
+    const autos = list.filter((c) => c.auto);
+    for (const old of autos.slice(0, Math.max(0, autos.length - MAX_AUTO_CHECKPOINTS))) this.removeCheckpoint(room, old.id);
+    this.scheduleSave(room);
+    return info;
+  }
+
+  readCheckpoint(room: Room, cpId: string): CheckpointData | null {
+    if (!room.meta.checkpoints?.some((c) => c.id === cpId)) return null;
+    const path = this.checkpointPath(room.meta.id, cpId);
+    if (!existsSync(path)) return null;
+    return JSON.parse(gunzipSync(readFileSync(path)).toString("utf8")) as CheckpointData;
+  }
+
+  removeCheckpoint(room: Room, cpId: string): boolean {
+    const list = room.meta.checkpoints;
+    const index = list?.findIndex((c) => c.id === cpId) ?? -1;
+    if (!list || index < 0) return false;
+    list.splice(index, 1);
+    rmSync(this.checkpointPath(room.meta.id, cpId), { force: true });
+    this.scheduleSave(room);
+    return true;
+  }
+
+  /**
+   * Saves automatic checkpoints: when something changed and the last checkpoint is
+   * ten minutes old, or when everyone has left and the room has been quiet for two minutes.
+   */
+  autoCheckpoints(now = Date.now()): string[] {
+    const made: string[] = [];
+    for (const room of this.rooms.values()) {
+      const last = room.meta.checkpoints?.at(-1);
+      const since = now - (last?.at ?? room.meta.createdAt);
+      const quiet = room.conns.size === 0 && now - room.meta.lastActivity >= 2 * 60 * 1000;
+      if (room.meta.lastActivity <= (last?.at ?? 0)) continue;
+      if (since < AUTO_CHECKPOINT_MS && !quiet) continue;
+      try {
+        if (this.createCheckpoint(room, { auto: true, by: "auto" })) made.push(room.meta.id);
+      } catch (e) {
+        console.error(`Automatic checkpoint failed for room ${room.meta.id}:`, e);
+      }
+    }
+    return made;
+  }
+
   /** Every texture file some room still points at. */
   referencedHashes(): Set<string> {
     const hashes = new Set<string>();
     for (const room of this.rooms.values()) {
       for (const entry of textureManifest(room.doc).values()) hashes.add(entry.hash);
+      for (const cp of room.meta.checkpoints ?? []) for (const h of cp.hashes) hashes.add(h);
     }
     return hashes;
   }
@@ -329,6 +448,7 @@ export class RoomManager {
 
   shutdown(): void {
     if (this.sweeper) clearInterval(this.sweeper);
+    if (this.checkpointTimer) clearInterval(this.checkpointTimer);
     for (const room of this.rooms.values()) {
       this.saveNow(room);
     }

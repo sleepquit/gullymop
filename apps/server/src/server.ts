@@ -7,7 +7,7 @@ import { WebSocketServer } from "ws";
 import { setTextureEntry, textureManifest } from "@gullymop/doc";
 import { CONTENT_TYPES, sniffImage, validTextureName, type ImageExt } from "./blobs";
 import type { ServerConfig } from "./config";
-import { RoomError, RoomManager, cleanName } from "./rooms";
+import { RoomError, RoomManager, cleanName, type CheckpointInfo } from "./rooms";
 import { RateLimiter, signTicket, verifyTicket, type Role } from "./security";
 import { attachConnection } from "./sync";
 
@@ -102,6 +102,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   const createLimiter = new RateLimiter(config.createsPerHour, 3_600_000);
   const joinLimiter = new RateLimiter(30, 60_000);
   const uploadLimiter = new RateLimiter(40, 60_000);
+  const checkpointLimiter = new RateLimiter(20, 60_000);
 
   const clientIp = (req: IncomingMessage): string => {
     if (config.trustProxy) {
@@ -179,6 +180,46 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     throw new RoomError(404, "Not found.");
   }
 
+  async function handleCheckpoints(
+    req: IncomingMessage,
+    res: ServerResponse,
+    roomId: string,
+    cpId: string | undefined,
+  ): Promise<void> {
+    const method = req.method ?? "GET";
+    const room = manager.get(roomId);
+    if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
+    const ticket = ticketFor(req, roomId);
+    const strip = ({ digest: _d, hashes: _h, ...rest }: CheckpointInfo) => rest;
+
+    if (method === "GET" && !cpId) {
+      return sendJson(res, 200, { checkpoints: (room.meta.checkpoints ?? []).map(strip).reverse() });
+    }
+    if (method === "GET" && cpId) {
+      const data = manager.readCheckpoint(room, cpId);
+      const info = room.meta.checkpoints?.find((c) => c.id === cpId);
+      if (!data || !info) throw new RoomError(404, "No such checkpoint.");
+      return sendJson(res, 200, { checkpoint: strip(info), ...data });
+    }
+    if (ticket.role !== "editor") throw new RoomError(403, "Spectators cannot change history.");
+    if (!checkpointLimiter.take(ticket.clientId)) throw new RoomError(429, "Too many checkpoint changes. Wait a moment.");
+
+    if (method === "POST" && !cpId) {
+      const body = await readJson(req, 4096);
+      const info = manager.createCheckpoint(room, {
+        ...(typeof body["label"] === "string" ? { label: body["label"] } : {}),
+        auto: false,
+        by: ticket.name,
+      });
+      return sendJson(res, 201, { checkpoint: info ? strip(info) : null });
+    }
+    if (method === "DELETE" && cpId) {
+      if (!manager.removeCheckpoint(room, cpId)) throw new RoomError(404, "No such checkpoint.");
+      return sendJson(res, 200, { deleted: true });
+    }
+    throw new RoomError(404, "Not found.");
+  }
+
   async function handleApi(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const method = req.method ?? "GET";
 
@@ -204,6 +245,9 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       });
       return sendJson(res, 201, { room: manager.summary(room), ownerKey });
     }
+
+    const cps = /^\/api\/rooms\/([A-Za-z0-9]+)\/checkpoints(?:\/([0-9a-f]{12}))?$/.exec(path);
+    if (cps) return handleCheckpoints(req, res, cps[1]!, cps[2]);
 
     const tex = /^\/api\/rooms\/([A-Za-z0-9]+)\/textures(?:\/([0-9a-f]{64}))?$/.exec(path);
     if (tex) return handleTextures(req, res, tex[1]!, tex[2]);
