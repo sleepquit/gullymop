@@ -1,4 +1,5 @@
 import { brushFromPoints, computeBrushGeometry, convexHull, facePolygons, shearMatrix, about, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
+import { claim, claimedBy, selectedIds } from "./claims";
 import type { PaneRect } from "../viewer";
 import { VIEW_AXES, snap, type PaneKind, type View2D } from "../views";
 import { highlightHooks, selectionBounds, viewer } from "./controller";
@@ -251,6 +252,17 @@ function placePoint(pane: PaneRect, x: number, y: number): Vec3 | null {
 
 /** Left button down while a tool is active. Returns a drag, "handled", or null to fall back to selection. */
 export function toolPointerDown(pane: PaneRect, e: PointerEvent): ToolDrag | "handled" | null {
+  const r = toolPress(pane, e);
+  // Dragging vertices, turning, scaling or shearing holds the selection like a move does.
+  if (r && r !== "handled" && (r.kind === "handles" || r.kind === "rotate" || r.kind === "box")) {
+    const ids = selectedIds();
+    if (claimedBy(ids, "editing")) return "handled";
+    claim(ids);
+  }
+  return r;
+}
+
+function toolPress(pane: PaneRect, e: PointerEvent): ToolDrag | "handled" | null {
   const t = S.tool.value;
   const x = e.clientX;
   const y = e.clientY;
@@ -491,6 +503,7 @@ export function toolPointerUp(d: ToolDrag, cancel: boolean): void {
     if (cancel) SW.capPointerCancel(d);
     return;
   }
+  if (d.kind === "handles" || d.kind === "rotate" || d.kind === "box") claim(null);
   if ((d.kind === "handles" || d.kind === "rotate" || d.kind === "box") && d.started) endGroup(cancel);
   refreshToolOverlay();
 }

@@ -1,5 +1,5 @@
 import { facePolygons, getProperty, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
-import { emptySelection, expandSelection, isContainerEntity, selectionTarget, type Selection } from "../selection";
+import { emptySelection, isContainerEntity, selectionTarget, type Selection } from "../selection";
 import type { PickHit, PaneRect } from "../viewer";
 import { VIEW_AXES, boxFromDrag, projectedArea, restrictToDominantAxis, snap, type PaneKind, type View2D } from "../views";
 import { mapContextItems, ui } from "./actions";
@@ -9,6 +9,7 @@ import * as F from "./faces";
 import * as O from "./organize";
 import * as Sh from "./shape";
 import * as S from "./store";
+import { claim, claimedBy, selectedIds } from "./claims";
 import * as T from "./tools";
 
 /**
@@ -227,32 +228,6 @@ function showMoveGuides(applied: Vec3 | null, restricted: boolean): void {
     0x8fa8a4,
     true,
   );
-}
-
-// ---- soft claims ---------------------------------------------------------------------------
-
-/** Everything the selection moves, by id. */
-function selectedIds(): string[] {
-  const doc = S.currentDoc.value;
-  if (!doc) return [];
-  const sel = expandSelection(doc, S.selection.value);
-  const ids = [...sel.entities, ...sel.brushes];
-  for (const e of doc.entities) if (sel.entities.has(e.id)) for (const p of e.primitives) ids.push(p.id);
-  return ids;
-}
-
-/** If someone else is dragging any of these, says who (and tells you) and returns true. */
-function claimedBy(ids: string[]): boolean {
-  const wanted = new Set(ids);
-  const peer = S.peers.value.find((p) => p.busy?.some((id) => wanted.has(id)));
-  if (!peer) return false;
-  S.notify("info", `${peer.name} is moving that right now.`);
-  return true;
-}
-
-/** While a drag changes things, others see what you hold. */
-function claim(ids: string[] | null): void {
-  S.session.value?.setBusy(ids);
 }
 
 // ---- left drags -------------------------------------------------------------------------

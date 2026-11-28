@@ -1,4 +1,5 @@
 import { matches, parseChord, type Chord } from "../keymap";
+import { claimForKeys } from "./claims";
 import { CYCLES, GRID_SIZES, type LayoutCount, type PaneKind } from "../views";
 import * as C from "./controller";
 import * as E from "./edit";
@@ -50,22 +51,6 @@ const inRoom = (): boolean => S.session.value !== undefined;
 const hasSelection = (): boolean => S.selection.value.brushes.size + S.selection.value.entities.size > 0;
 const editing = (): boolean => S.canEdit.value;
 
-const NOT_YET: Record<string, string> = {
-  brush: "Brush Tool",
-  clip: "Clip Tool",
-  vertex: "Vertex Tool",
-  edge: "Edge Tool",
-  face: "Face Tool",
-  rotate: "Rotate Tool",
-  scale: "Scale Tool",
-  shear: "Shear Tool",
-  sweep: "Sweep Tool",
-};
-
-function notBuilt(what: string): () => void {
-  return () => S.notify("info", `${what} is not built yet. It is on the list (see TODO.md).`);
-}
-
 function setLayout(n: LayoutCount): void {
   S.layout.value = n;
   S.cycle.value = 0;
@@ -90,7 +75,7 @@ function toggle(sig: { value: boolean }, key: string): void {
 
 /** The 90° turn keys turn the selection, or the sweep tool's cap by 15°. */
 function turn(pane: PaneKind, kind: "roll" | "yaw" | "pitch", clockwise: boolean): void {
-  if (S.tool.value !== "sweep") return Sh.rotate90(pane, kind, clockwise);
+  if (S.tool.value !== "sweep") return claimForKeys() ? Sh.rotate90(pane, kind, clockwise) : undefined;
   SW.turnCap(kind === "yaw" ? 2 : kind === "roll" ? Sh.viewAxis(pane) : Sh.rightAxis(pane), clockwise);
 }
 
@@ -103,6 +88,8 @@ const arrow = (key: "up" | "down" | "left" | "right" | "pgup" | "pgdown", duplic
     else F.nudgeFaces(key, mod, pane);
     return;
   }
+  // Duplicating makes copies, which nobody else holds.
+  if (!duplicate && !claimForKeys()) return;
   E.nudge(E.keyDirection(pane, key), duplicate);
 };
 const coarse = (key: "up" | "down" | "left" | "right" | "pgup" | "pgdown") => (pane: PaneKind) => {
@@ -144,7 +131,7 @@ const list: Action[] = [
     id: "edit.flipH",
     label: "Flip Horizontally",
     keys: ["Ctrl+F"],
-    run: (pane) => (F.hasFaceSelection() ? F.flipFaces(true) : Sh.flipSelection(pane, false)),
+    run: (pane) => (F.hasFaceSelection() ? F.flipFaces(true) : claimForKeys() && Sh.flipSelection(pane, false)),
     enabled: () => editing() && (hasSelection() || F.hasFaceSelection()),
     hint: "Mirrors along the view's horizontal axis; with faces selected, flips their textures",
   },
@@ -152,7 +139,7 @@ const list: Action[] = [
     id: "edit.flipV",
     label: "Flip Vertically",
     keys: ["Ctrl+Alt+F"],
-    run: (pane) => (F.hasFaceSelection() ? F.flipFaces(false) : Sh.flipSelection(pane, true)),
+    run: (pane) => (F.hasFaceSelection() ? F.flipFaces(false) : claimForKeys() && Sh.flipSelection(pane, true)),
     enabled: () => editing() && (hasSelection() || F.hasFaceSelection()),
   },
   { id: "csg.merge", label: "Convex Merge", keys: ["Ctrl+J"], run: () => Sh.csgMerge(), enabled: () => editing() && hasSelection() },

@@ -8,7 +8,6 @@ import {
   isInitialized,
   observeTextures,
   textureManifest,
-  toMapDoc,
   type TextureEntry,
 } from "@gullymop/doc";
 import type { Entity, MapDoc, Primitive } from "@gullymop/mapcore";
