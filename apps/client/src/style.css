@@ -281,3 +281,68 @@ body.dragging #drop-overlay {
 #empty.hidden {
   display: none;
 }
+
+#rooms {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#rooms h2 {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+#rooms input[type="text"],
+#rooms input[type="password"],
+#rooms input[type="number"] {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 5px 7px;
+  min-width: 0;
+  width: 100%;
+}
+#rooms input[type="number"] {
+  width: 70px;
+}
+.row-inline {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+button.small {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.hidden {
+  display: none !important;
+}
+.peer-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+#inspector {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 8px;
+  align-items: center;
+}
+#inspector .title {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+#inspector label {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -1,16 +1,38 @@
 import "./style.css";
 import {
+  addBrush,
+  deleteBrushes,
+  deleteEntities,
+  moveBrushes,
+  moveEntities,
+  setProperty,
+} from "@gullymop/doc";
+import {
+  createBoxBrush,
+  getProperty,
   indexEntities,
   loadFgd,
   parseGameConfig,
   parseMap,
+  serializeMap,
   supportedMapFormats,
   type EntityDef,
   type EntityIndex,
   type GameConfig,
   type MapDoc,
 } from "@gullymop/mapcore";
+import { ApiError, createRoom, getServerConfig, listRooms, type RoomSummary } from "./api";
 import { createDemoMap } from "./demo";
+import {
+  emptySelection,
+  isEmpty,
+  movableIds,
+  outlineFor,
+  pruneSelection,
+  selectionTarget,
+  type Selection,
+} from "./selection";
+import { Session } from "./session";
 import { buildScene, collectTextureNames, type BuiltScene } from "./meshbuild";
 import { TextureLibrary } from "./textures";
 import { MapViewer } from "./viewer";
@@ -48,6 +70,12 @@ let built: BuiltScene | undefined;
 let textureStats = { used: 0, found: 0 };
 let hiddenLayers = new Set<string>();
 let runToken = 0;
+let session: Session | undefined;
+let selection: Selection = emptySelection();
+let idleDays = 7;
+let rebuildQueued = false;
+let rebuilding = false;
+let firstRoomBuild = true;
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -115,7 +143,9 @@ async function refreshMap(): Promise<void> {
   mapMessages = [];
   let doc: MapDoc | undefined;
 
-  if (demoMode) {
+  if (session) {
+    doc = session.ready ? session.mapDoc() : undefined;
+  } else if (demoMode) {
     doc = createDemoMap();
   } else if (selectedMap) {
     try {
@@ -166,25 +196,36 @@ async function refreshMap(): Promise<void> {
     }
   }
 
+  applyDoc(doc, session !== undefined && !firstRoomBuild);
+  if (session) firstRoomBuild = false;
+}
+
+function applyDoc(doc: MapDoc, keepCamera: boolean): void {
   currentDoc = doc;
+  const color = parseDefaultColor(config?.entities.defaultColor);
+  const previousLayers = new Set(built?.layers.map((l) => l.id) ?? []);
   built = buildScene({
     doc,
     sizeOf: textures.sizeOf,
     ...(entityDefs ? { entityDefs } : {}),
-    ...(parseDefaultColor(config?.entities.defaultColor)
-      ? { defaultColor: parseDefaultColor(config?.entities.defaultColor)! }
-      : {}),
+    ...(color ? { defaultColor: color } : {}),
   });
-  if (built.stats.opaquePrimitives > 0) {
+  if (!keepCamera && built.stats.opaquePrimitives > 0) {
     mapMessages.push({
       level: "info",
       text: `${built.stats.opaquePrimitives} patch or brush-primitive object(s) are kept in the file but not drawn yet.`,
     });
   }
-  hiddenLayers = new Set(built.layers.filter((l) => l.hidden).map((l) => l.id));
-  viewer.setContent(built, textures, hiddenLayers);
+  if (keepCamera) {
+    for (const l of built.layers) if (!previousLayers.has(l.id) && l.hidden) hiddenLayers.add(l.id);
+  } else {
+    hiddenLayers = new Set(built.layers.filter((l) => l.hidden).map((l) => l.id));
+  }
+  viewer.setContent(built, textures, hiddenLayers, { keepCamera });
   viewer.setWireframe($<HTMLInputElement>("opt-wire").checked);
-  setupCutSlider();
+  if (!keepCamera) setupCutSlider();
+  selection = pruneSelection(doc, selection);
+  updateHighlights();
   render();
 }
 
@@ -272,9 +313,9 @@ function render(): void {
     }),
   );
   select.disabled = maps.length === 0;
-  if (demoMode) {
+  if (demoMode || session) {
     const o = document.createElement("option");
-    o.textContent = "(demo map)";
+    o.textContent = session ? `(room: ${session.room.name})` : "(demo map)";
     select.replaceChildren(o);
   }
 
@@ -412,8 +453,426 @@ window.addEventListener("drop", async (e) => {
   if (e.dataTransfer) await addEntries(await entriesFromDataTransfer(e.dataTransfer));
 });
 
+
+// ---------------------------------------------------------------------------
+// Rooms and editing
+// ---------------------------------------------------------------------------
+
+const GRID = 8;
+const nameInput = $<HTMLInputElement>("user-name");
+nameInput.value = localStorage.getItem("gullymop.name") ?? "";
+nameInput.addEventListener("change", () => localStorage.setItem("gullymop.name", nameInput.value.trim()));
+const displayName = (): string => nameInput.value.trim() || "Guest";
+
+function canEdit(): boolean {
+  return session !== undefined && session.role === "editor" && session.ready;
+}
+
+/** Rebuilds the view from the shared document, at most once per frame, never overlapping. */
+function queueRebuild(): void {
+  if (!session) return;
+  rebuildQueued = true;
+  if (rebuilding) return;
+  void (async () => {
+    rebuilding = true;
+    try {
+      while (rebuildQueued && session) {
+        rebuildQueued = false;
+        if (!session.ready) continue;
+        const doc = session.mapDoc();
+        textures.useRealTextures = $<HTMLInputElement>("opt-textures").checked;
+        const names = collectTextureNames(doc);
+        const { found } = await textures.load(names);
+        if (!session) break;
+        textureStats = { used: names.length, found: textureStats.found + found };
+        applyDoc(doc, !firstRoomBuild);
+        if (firstRoomBuild) {
+          firstRoomBuild = false;
+          viewer.resendCamera();
+        }
+        updatePeers();
+        renderInspector();
+      }
+    } finally {
+      rebuilding = false;
+    }
+  })();
+}
+
+function setSelection(next: Selection): void {
+  selection = next;
+  updateHighlights();
+  session?.setSelection([...selection.entities], [...selection.brushes]);
+  renderInspector();
+}
+
+function updateHighlights(): void {
+  if (!currentDoc) return;
+  const segments = outlineFor(currentDoc, selection, entityDefs);
+  viewer.setHighlight("self", segments, 0xffffff);
+  updatePeers();
+}
+
+const peerHighlightKeys = new Set<string>();
+function updatePeers(): void {
+  const peers = session?.peers() ?? [];
+  viewer.setGhosts(
+    peers
+      .filter((p) => p.camera)
+      .map((p) => ({
+        id: p.clientId,
+        name: p.name,
+        color: p.color,
+        position: p.camera!.position,
+        direction: p.camera!.direction,
+      })),
+  );
+  const live = new Set<string>();
+  for (const p of peers) {
+    const key = `peer:${p.clientId}`;
+    live.add(key);
+    if (currentDoc && p.selection) {
+      const sel: Selection = {
+        entities: new Set(p.selection.entities),
+        brushes: new Set(p.selection.brushes),
+      };
+      viewer.setHighlight(key, outlineFor(currentDoc, sel, entityDefs), p.color);
+    } else {
+      viewer.setHighlight(key, null, p.color);
+    }
+  }
+  for (const key of peerHighlightKeys) if (!live.has(key)) viewer.setHighlight(key, null, 0);
+  peerHighlightKeys.clear();
+  for (const key of live) peerHighlightKeys.add(key);
+
+  const list = $("peers");
+  const me = session?.user;
+  const rows: HTMLLIElement[] = [];
+  if (me && session) {
+    rows.push(peerRow(me.color, `${me.name} (you)`, session.role === "spectator" ? "watching" : ""));
+  }
+  for (const p of peers) rows.push(peerRow(p.color, p.name, ""));
+  list.replaceChildren(...rows);
+}
+
+function peerRow(color: string, name: string, note: string): HTMLLIElement {
+  const dot = span("peer-dot", "");
+  dot.style.background = color;
+  const item = li("", dot, span("name", name));
+  if (note) item.append(" ", span("sub", note));
+  return item;
+}
+
+function renderRoomStatus(): void {
+  const inRoom = session !== undefined;
+  $("lobby").classList.toggle("hidden", inRoom);
+  $("inroom").classList.toggle("hidden", !inRoom);
+  $("load").classList.toggle("hidden", false);
+  if (!session) return;
+  const state =
+    session.state === "connected" ? (session.ready ? "connected" : "loading…") : session.state === "connecting" ? "connecting…" : "offline — reconnecting";
+  $("room-title").textContent = `${session.room.name}  ·  ${session.role === "editor" ? "editing" : "spectating"}`;
+  $("room-status").textContent = state;
+  $("expiry-note").textContent =
+    `Rooms are temporary and expire after ${idleDays} days without activity. Download the .map often and take your latest version when you leave.`;
+  for (const id of ["add-box", "undo", "redo", "delete-sel"]) {
+    ($(id) as HTMLButtonElement).disabled = !canEdit();
+  }
+}
+
+async function joinRoomById(id: string, password: string | undefined, spectate = false): Promise<void> {
+  if (session) leaveRoom();
+  try {
+    const joined = await Session.join(id, { name: displayName(), ...(password ? { password } : {}), spectate });
+    session = joined;
+    firstRoomBuild = true;
+    selection = emptySelection();
+    textureStats = { used: 0, found: 0 };
+    demoMode = false;
+    joined.onDoc = queueRebuild;
+    joined.onPeers = updatePeers;
+    joined.onState = renderRoomStatus;
+    viewer.onCameraChange = (pos, dir) => session?.setCamera(pos, dir);
+    history.replaceState(null, "", `#room=${id}`);
+    renderRoomStatus();
+    updatePeers();
+    if (joined.ready) queueRebuild();
+    render();
+  } catch (e) {
+    const text = e instanceof ApiError ? e.message : errorText(e);
+    mapMessages = [{ level: "error", text }];
+    render();
+  }
+}
+
+function leaveRoom(): void {
+  if (!session) return;
+  session.leave();
+  session = undefined;
+  viewer.onCameraChange = undefined;
+  viewer.setGhosts([]);
+  for (const key of ["self", ...peerHighlightKeys]) viewer.setHighlight(key, null, 0);
+  peerHighlightKeys.clear();
+  selection = emptySelection();
+  built = undefined;
+  currentDoc = undefined;
+  viewer.clear();
+  history.replaceState(null, "", location.pathname + location.search);
+  renderRoomStatus();
+  renderInspector();
+  void refreshMap();
+}
+
+async function refreshRoomList(): Promise<void> {
+  const list = $("room-list");
+  try {
+    const { rooms } = await listRooms();
+    list.replaceChildren(
+      ...(rooms.length === 0 ? [li("empty", "No open rooms yet")] : rooms.map(roomRow)),
+    );
+  } catch (e) {
+    list.replaceChildren(li("bad", errorText(e)));
+  }
+}
+
+function roomRow(room: RoomSummary): HTMLLIElement {
+  const full = room.editors >= room.maxEditors;
+  const item = li(
+    "clickable",
+    span("name", `${room.hasPassword ? "🔒 " : ""}${room.name}`),
+    span("sub", `${room.editors}/${room.maxEditors}${room.spectators ? ` +${room.spectators}` : ""}${full ? " full" : ""}`),
+  );
+  item.dataset["room"] = room.id;
+  item.title = full ? "Full: you would join as a spectator" : "Join this room";
+  item.addEventListener("click", () => {
+    const pw = $<HTMLInputElement>("join-password").value;
+    void joinRoomById(room.id, pw || undefined, full);
+  });
+  return item;
+}
+
+$("rooms-refresh").addEventListener("click", () => void refreshRoomList());
+$("room-create").addEventListener("click", async () => {
+  const button = $<HTMLButtonElement>("room-create");
+  button.disabled = true;
+  try {
+    const password = $<HTMLInputElement>("room-password").value;
+    const max = Number($<HTMLInputElement>("room-max").value);
+    const mapText = currentDoc && !session ? serializeMap(currentDoc) : undefined;
+    const { room, ownerKey } = await createRoom({
+      name: $<HTMLInputElement>("room-name").value.trim() || `${displayName()}'s room`,
+      ...(password ? { password } : {}),
+      ...(Number.isFinite(max) && max > 0 ? { maxEditors: max } : {}),
+      ...(mapText ? { mapText } : {}),
+    });
+    try {
+      localStorage.setItem(`gullymop.owner.${room.id}`, ownerKey);
+    } catch {
+      /* private mode */
+    }
+    await joinRoomById(room.id, password || undefined);
+  } catch (e) {
+    mapMessages = [{ level: "error", text: e instanceof ApiError ? e.message : errorText(e) }];
+    render();
+  } finally {
+    button.disabled = false;
+  }
+});
+$("leave").addEventListener("click", () => {
+  leaveRoom();
+  void refreshRoomList();
+});
+$("copy-link").addEventListener("click", async () => {
+  if (!session) return;
+  const url = `${location.origin}${location.pathname}#room=${session.roomId}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    $("room-status").textContent = "link copied (the password is not included)";
+  } catch {
+    $("room-status").textContent = url;
+  }
+});
+$("export-map").addEventListener("click", () => {
+  if (!session?.ready) return;
+  const blob = new Blob([serializeMap(session.mapDoc())], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${session.room.name.replace(/[^\w.-]+/g, "_") || "map"}.map`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+
+// ---- editing -----------------------------------------------------------------
+
+function snapStep(e: KeyboardEvent): number {
+  return e.altKey ? 1 : e.ctrlKey || e.metaKey ? GRID * 8 : GRID;
+}
+
+/** Arrow keys move along whichever world axis is closest to the camera's view. */
+function cameraRelative(key: string): [number, number, number] | null {
+  const [fx, fy] = viewer.horizontalForward();
+  const axis = (x: number, y: number): [number, number, number] =>
+    Math.abs(x) >= Math.abs(y) ? [Math.sign(x), 0, 0] : [0, Math.sign(y), 0];
+  switch (key) {
+    case "ArrowUp":
+      return axis(fx, fy);
+    case "ArrowDown":
+      return axis(-fx, -fy);
+    case "ArrowRight":
+      return axis(fy, -fx);
+    case "ArrowLeft":
+      return axis(-fy, fx);
+    case "PageUp":
+      return [0, 0, 1];
+    case "PageDown":
+      return [0, 0, -1];
+    default:
+      return null;
+  }
+}
+
+function nudge(dir: [number, number, number], step: number): void {
+  if (!session || !canEdit() || !currentDoc) return;
+  const { entityIds, brushIds } = movableIds(currentDoc, selection);
+  const delta: [number, number, number] = [dir[0] * step, dir[1] * step, dir[2] * step];
+  if (entityIds.length) moveEntities(session.doc, entityIds, delta);
+  if (brushIds.length) moveBrushes(session.doc, brushIds, delta);
+}
+
+function addBox(): void {
+  if (!session || !canEdit() || !currentDoc) return;
+  const world = currentDoc.entities[0];
+  if (!world) return;
+  const t = viewer.controls.target;
+  const snap = (v: number): number => Math.round(v / GRID) * GRID;
+  const size = 64;
+  const min: [number, number, number] = [snap(t.x - size / 2), snap(t.y - size / 2), snap(t.z)];
+  const max: [number, number, number] = [min[0] + size, min[1] + size, min[2] + size];
+  const names = collectTextureNames(currentDoc).filter((n) => !n.startsWith("__") && n !== "clip" && n !== "skip");
+  const brush = createBoxBrush(min, max, names[0] ?? "__TB_empty", { format: currentDoc.format });
+  addBrush(session.doc, world.id, brush);
+  setSelection({ entities: new Set(), brushes: new Set([brush.id]) });
+}
+
+function deleteSelection(): void {
+  if (!session || !canEdit() || !currentDoc) return;
+  const { entityIds, brushIds } = movableIds(currentDoc, selection);
+  if (brushIds.length) deleteBrushes(session.doc, brushIds);
+  if (entityIds.length) deleteEntities(session.doc, entityIds);
+  setSelection(emptySelection());
+}
+
+$("add-box").addEventListener("click", addBox);
+$("delete-sel").addEventListener("click", deleteSelection);
+$("undo").addEventListener("click", () => session?.undo.undo());
+$("redo").addEventListener("click", () => session?.undo.redo());
+
+window.addEventListener("keydown", (e) => {
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+  if (!session) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    if (e.shiftKey) session.undo.redo();
+    else session.undo.undo();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === "y") {
+    e.preventDefault();
+    session.undo.redo();
+    return;
+  }
+  if (e.key === "Delete" || e.key === "Backspace") {
+    e.preventDefault();
+    deleteSelection();
+    return;
+  }
+  if (e.key === "Escape") {
+    setSelection(emptySelection());
+    return;
+  }
+  const dir = cameraRelative(e.key);
+  if (dir && !isEmpty(selection)) {
+    e.preventDefault();
+    nudge(dir, snapStep(e));
+  }
+});
+
+// Click (without dragging) selects.
+{
+  const el = viewer.renderer.domElement;
+  let down: { x: number; y: number; button: number } | null = null;
+  el.addEventListener("pointerdown", (e) => {
+    down = { x: e.clientX, y: e.clientY, button: e.button };
+  });
+  el.addEventListener("pointerup", (e) => {
+    const d = down;
+    down = null;
+    if (!d || d.button !== 0 || !currentDoc || !session) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;
+    const hit = viewer.pick(e.clientX, e.clientY);
+    const next = e.shiftKey
+      ? { entities: new Set(selection.entities), brushes: new Set(selection.brushes) }
+      : emptySelection();
+    if (hit) {
+      const target = selectionTarget(currentDoc, hit);
+      const set = target.kind === "brush" ? next.brushes : next.entities;
+      if (e.shiftKey && set.has(target.id)) set.delete(target.id);
+      else set.add(target.id);
+    }
+    setSelection(next);
+  });
+}
+
+// ---- property inspector ---------------------------------------------------------
+
+function renderInspector(): void {
+  const box = $("inspector");
+  if (box.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return;
+  box.replaceChildren();
+  if (!session || !currentDoc || selection.entities.size !== 1 || selection.brushes.size !== 0) return;
+  const id = [...selection.entities][0]!;
+  const entity = currentDoc.entities.find((e) => e.id === id);
+  if (!entity) return;
+  const title = document.createElement("div");
+  title.className = "title";
+  title.textContent = getProperty(entity, "classname") ?? "entity";
+  box.append(title);
+  for (const [key, value] of entity.properties) {
+    if (key === "classname" || key.startsWith("_tb_")) continue;
+    const label = document.createElement("label");
+    label.textContent = key;
+    label.title = key;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = value;
+    input.disabled = !canEdit();
+    input.dataset["key"] = key;
+    input.addEventListener("change", () => {
+      if (session && canEdit()) setProperty(session.doc, id, key, input.value);
+    });
+    box.append(label, input);
+  }
+}
+
+// Entity properties from the FGD are not listed yet; only keys already on the entity.
+
+void (async () => {
+  try {
+    idleDays = (await getServerConfig()).idleDays;
+  } catch {
+    /* no server: viewer-only mode */
+  }
+  void refreshRoomList();
+  const m = /#room=([A-Za-z0-9]+)/.exec(location.hash);
+  if (m) await joinRoomById(m[1]!, undefined);
+})();
+
 // Hooks for automated checks and the browser console.
-Object.assign(window, { __gullymop: { viewer, loadDemo, addEntries, getBuilt: () => built } });
+Object.assign(window, {
+  __gullymop: { viewer, loadDemo, addEntries, getBuilt: () => built, getSession: () => session, getSelection: () => selection },
+});
 
 render();
 if (new URLSearchParams(location.search).has("demo")) void loadDemo();

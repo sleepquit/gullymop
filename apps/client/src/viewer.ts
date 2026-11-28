@@ -5,24 +5,176 @@ import type { BuiltScene } from "./meshbuild";
 import type { TextureLibrary } from "./textures";
 
 /**
- * Read-only 3D view of a built map. Quake coordinates are Z-up, so the camera
- * up vector is +Z. Mouse orbits, pans and zooms; WASD flies (Shift is faster,
- * Q and E move down and up).
+ * 3D view of a built map. Quake coordinates are Z-up, so the camera up vector
+ * is +Z. Mouse orbits, pans and zooms; WASD flies (Shift is faster, Q and E
+ * move down and up). Also draws selection outlines and other people's ghosts.
  */
+
+export interface PickResult {
+  entityId: string;
+  brushId?: string;
+}
+
+export interface GhostPeer {
+  id: string;
+  name: string;
+  /** CSS color, e.g. "#ff8800". */
+  color: string;
+  /** Where their camera is. */
+  position: Vec3;
+  /** Where their camera is looking. */
+  direction: Vec3;
+}
+
+interface Ghost {
+  group: THREE.Group;
+  name: string;
+  color: string;
+  target: THREE.Vector3;
+  targetYaw: number;
+  yaw: number;
+  dispose(): void;
+}
+
+const GHOST_RADIUS = 14;
+const GHOST_HEIGHT = 40;
+/** The camera sits near the top of the ghost, like eyes. */
+const GHOST_EYE_OFFSET = 32;
+
+function ghostBodyGeometry(): THREE.BufferGeometry {
+  // Sheet-ghost silhouette: flared hem, straight sides, rounded top (radius 0..1, height 0..2).
+  const profile = [
+    [0.01, 0],
+    [1.0, 0],
+    [1.02, 0.15],
+    [0.98, 0.9],
+    [0.88, 1.45],
+    [0.6, 1.78],
+    [0.0, 1.95],
+  ].map(([r, y]) => new THREE.Vector2(r, y));
+  const geometry = new THREE.LatheGeometry(profile, 28);
+  // Scallop the hem.
+  const pos = geometry.getAttribute("position");
+  for (let i = 0; i < pos.count; i++) {
+    if (pos.getY(i) < 0.01) {
+      const angle = Math.atan2(pos.getZ(i), pos.getX(i));
+      pos.setY(i, 0.14 * (0.5 + 0.5 * Math.sin(angle * 5)));
+    }
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function makeLabel(name: string, color: string): THREE.Sprite {
+  const canvas = document.createElement("canvas");
+  canvas.width = 384;
+  canvas.height = 72;
+  const ctx = canvas.getContext("2d")!;
+  ctx.font = "600 34px system-ui, sans-serif";
+  const textWidth = Math.min(ctx.measureText(name).width, 330);
+  const w = textWidth + 52;
+  const x = (canvas.width - w) / 2;
+  ctx.fillStyle = "rgba(18, 20, 26, 0.82)";
+  ctx.beginPath();
+  ctx.roundRect(x, 8, w, 56, 14);
+  ctx.fill();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x + 24, 36, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillText(name, x + 42, 37, 330);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    depthTest: false,
+    transparent: true,
+    opacity: 0.92,
+    sizeAttenuation: false,
+  });
+  const sprite = new THREE.Sprite(material);
+  const height = 0.055;
+  sprite.scale.set(height * (canvas.width / canvas.height), height, 1);
+  sprite.renderOrder = 1000;
+  return sprite;
+}
+
+function makeGhost(peer: GhostPeer): Ghost {
+  const group = new THREE.Group();
+  const bodyGeometry = ghostBodyGeometry();
+  const bodyMaterial = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(peer.color),
+    emissive: new THREE.Color(peer.color).multiplyScalar(0.35),
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+  });
+  const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+  body.rotation.x = Math.PI / 2; // lathe axis Y -> world Z
+  body.scale.set(GHOST_RADIUS, GHOST_HEIGHT / 2, GHOST_RADIUS);
+  group.add(body);
+
+  const eyeGeometry = new THREE.SphereGeometry(2.4, 12, 8);
+  const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x14161c });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+    eye.position.set(GHOST_RADIUS * 0.86, side * GHOST_RADIUS * 0.36, GHOST_HEIGHT * 0.66);
+    group.add(eye);
+  }
+
+  const label = makeLabel(peer.name, peer.color);
+  label.position.set(0, 0, GHOST_HEIGHT + 12);
+  group.add(label);
+
+  const target = new THREE.Vector3(peer.position[0], peer.position[1], peer.position[2] - GHOST_EYE_OFFSET);
+  group.position.copy(target);
+  const yaw = Math.atan2(peer.direction[1], peer.direction[0]);
+  group.rotation.z = yaw;
+
+  return {
+    group,
+    name: peer.name,
+    color: peer.color,
+    target,
+    targetYaw: yaw,
+    yaw,
+    dispose() {
+      bodyGeometry.dispose();
+      bodyMaterial.dispose();
+      eyeGeometry.dispose();
+      eyeMaterial.dispose();
+      label.material.map?.dispose();
+      label.material.dispose();
+    },
+  };
+}
+
 export class MapViewer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(70, 1, 1, 100000);
   readonly controls: OrbitControls;
 
+  /** Called (throttled) when the camera moves, so presence can be shared. */
+  onCameraChange: ((position: Vec3, direction: Vec3) => void) | undefined;
+
   private content = new THREE.Group();
+  private overlay = new THREE.Group();
+  private highlights = new Map<string, THREE.LineSegments>();
+  private ghosts = new Map<string, Ghost>();
   private layerGroups = new Map<string, THREE.Group>();
   private materials: THREE.MeshLambertMaterial[] = [];
   private disposables: Array<{ dispose(): void }> = [];
   private wireframe = false;
+  private cutHeight: number | null = null;
   private sceneSize = 1000;
   private keys = new Set<string>();
   private last = performance.now();
+  private raycaster = new THREE.Raycaster();
+  private lastSent = { time: 0, pos: new THREE.Vector3(1e9, 0, 0), dir: new THREE.Vector3() };
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -34,6 +186,7 @@ export class MapViewer {
     this.camera.position.set(400, -400, 300);
     this.scene.add(this.camera);
     this.scene.add(this.content);
+    this.scene.add(this.overlay);
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x70707c, 1.7));
     const headlight = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -51,7 +204,7 @@ export class MapViewer {
     this.resize();
 
     window.addEventListener("keydown", (e) => {
-      if (this.typing(e)) return;
+      if (this.typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
       this.keys.add(e.key.toLowerCase());
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
@@ -79,7 +232,27 @@ export class MapViewer {
     this.last = now;
     this.fly(dt);
     this.controls.update();
+    this.animateGhosts(dt);
+    this.reportCamera(now);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private reportCamera(now: number): void {
+    if (!this.onCameraChange || now - this.lastSent.time < 66) return;
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const moved = this.camera.position.distanceTo(this.lastSent.pos) > 0.5 || dir.distanceTo(this.lastSent.dir) > 0.002;
+    if (!moved) return;
+    this.lastSent = { time: now, pos: this.camera.position.clone(), dir };
+    this.onCameraChange(
+      [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      [dir.x, dir.y, dir.z],
+    );
+  }
+
+  /** Forces the next camera report (e.g. right after joining a room). */
+  resendCamera(): void {
+    this.lastSent.pos.set(1e9, 0, 0);
   }
 
   private fly(dt: number): void {
@@ -102,7 +275,12 @@ export class MapViewer {
   }
 
   /** Replaces what is shown. `hiddenLayers` start invisible. */
-  setContent(built: BuiltScene, textures: TextureLibrary, hiddenLayers: Set<string>): void {
+  setContent(
+    built: BuiltScene,
+    textures: TextureLibrary,
+    hiddenLayers: Set<string>,
+    options: { keepCamera?: boolean } = {},
+  ): void {
     this.clearContent();
     const materialFor = new Map<string, THREE.MeshLambertMaterial>();
     const material = (name: string): THREE.MeshLambertMaterial => {
@@ -138,7 +316,9 @@ export class MapViewer {
         geometry.setAttribute("normal", new THREE.BufferAttribute(batch.normals, 3));
         geometry.setAttribute("uv", new THREE.BufferAttribute(batch.uvs, 2));
         this.disposables.push(geometry);
-        group.add(new THREE.Mesh(geometry, material(batch.texture)));
+        const mesh = new THREE.Mesh(geometry, material(batch.texture));
+        mesh.userData["owners"] = batch.owners;
+        group.add(mesh);
       }
     }
 
@@ -169,9 +349,10 @@ export class MapViewer {
         this.disposables.push(edgeMat);
       }
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box), edgeMat);
+      edges.raycast = () => undefined;
       mesh.add(edges);
       this.disposables.push(box, fill, edges.geometry);
-      mesh.userData["entityIndex"] = p.entityIndex;
+      mesh.userData["entityId"] = p.entityId;
       groupFor(p.layerId).add(mesh);
     }
 
@@ -184,13 +365,14 @@ export class MapViewer {
       const marker = new THREE.Mesh(markerGeometry, markerMaterial);
       marker.position.set(...problem.center);
       marker.renderOrder = 999;
+      marker.raycast = () => undefined;
       groupFor(problem.layerId).add(marker);
     }
 
     this.sceneSize = built.bounds ? this.extent(built.bounds) : 1000;
     this.camera.far = Math.max(20000, this.sceneSize * 20);
     this.camera.updateProjectionMatrix();
-    this.frameBounds(built.bounds);
+    if (!options.keepCamera) this.frameBounds(built.bounds);
   }
 
   /** Removes everything from the view. */
@@ -214,6 +396,7 @@ export class MapViewer {
 
   /** Hides everything above height `z` (to look inside rooms). Null shows all. */
   setCutHeight(z: number | null): void {
+    this.cutHeight = z;
     this.renderer.clippingPlanes = z === null ? [] : [new THREE.Plane(new THREE.Vector3(0, 0, -1), z)];
   }
 
@@ -221,6 +404,102 @@ export class MapViewer {
     this.wireframe = on;
     for (const m of this.materials) m.wireframe = on;
   }
+
+  // ---- picking and highlights ----------------------------------------------
+
+  /** What is under a screen position, if anything. */
+  pick(clientX: number, clientY: number): PickResult | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -(((clientY - rect.top) / rect.height) * 2 - 1));
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.content.children, true);
+    for (const hit of hits) {
+      let visible = true;
+      for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) if (!o.visible) visible = false;
+      if (!visible) continue;
+      if (this.cutHeight !== null && hit.point.z > this.cutHeight) continue;
+
+      const owners = hit.object.userData["owners"] as Array<{ entityId: string; brushId: string }> | undefined;
+      if (owners && hit.faceIndex != null) {
+        const owner = owners[hit.faceIndex];
+        if (owner) return { entityId: owner.entityId, brushId: owner.brushId };
+      }
+      const entityId = hit.object.userData["entityId"] as string | undefined;
+      if (entityId) return { entityId };
+    }
+    return null;
+  }
+
+  /** Draws (or removes, if `segments` is empty) an outline under a key. */
+  setHighlight(key: string, segments: Float32Array | null, color: number | string): void {
+    let line = this.highlights.get(key);
+    if (!segments || segments.length === 0) {
+      if (line) {
+        this.overlay.remove(line);
+        line.geometry.dispose();
+        (line.material as THREE.Material).dispose();
+        this.highlights.delete(key);
+      }
+      return;
+    }
+    if (!line) {
+      line = new THREE.LineSegments(
+        new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),
+      );
+      line.renderOrder = 998;
+      line.frustumCulled = false;
+      line.raycast = () => undefined;
+      this.overlay.add(line);
+      this.highlights.set(key, line);
+    }
+    line.geometry.dispose();
+    line.geometry = new THREE.BufferGeometry();
+    line.geometry.setAttribute("position", new THREE.BufferAttribute(segments, 3));
+    (line.material as THREE.LineBasicMaterial).color.set(color);
+  }
+
+  // ---- other people ----------------------------------------------------------
+
+  /** Shows ghosts for the given people (and removes the rest). */
+  setGhosts(peers: GhostPeer[]): void {
+    const keep = new Set(peers.map((p) => p.id));
+    for (const [id, ghost] of this.ghosts) {
+      if (keep.has(id)) continue;
+      this.overlay.remove(ghost.group);
+      ghost.dispose();
+      this.ghosts.delete(id);
+    }
+    for (const peer of peers) {
+      let ghost = this.ghosts.get(peer.id);
+      if (ghost && (ghost.name !== peer.name || ghost.color !== peer.color)) {
+        this.overlay.remove(ghost.group);
+        ghost.dispose();
+        ghost = undefined;
+      }
+      if (!ghost) {
+        ghost = makeGhost(peer);
+        this.ghosts.set(peer.id, ghost);
+        this.overlay.add(ghost.group);
+      }
+      ghost.target.set(peer.position[0], peer.position[1], peer.position[2] - GHOST_EYE_OFFSET);
+      ghost.targetYaw = Math.atan2(peer.direction[1], peer.direction[0]);
+    }
+  }
+
+  private animateGhosts(dt: number): void {
+    const k = 1 - Math.exp(-dt * 14);
+    for (const g of this.ghosts.values()) {
+      g.group.position.lerp(g.target, k);
+      let delta = g.targetYaw - g.yaw;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      g.yaw += delta * k;
+      g.group.rotation.z = g.yaw;
+    }
+  }
+
+  // ---- camera ----------------------------------------------------------------
 
   private extent(b: Bounds): number {
     return Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
@@ -244,7 +523,7 @@ export class MapViewer {
     this.controls.update();
   }
 
-  /** Looks at a point from the current direction. */
+  /** Looks at a point or box from the current direction. */
   focusOn(bounds: Bounds | Vec3): void {
     const isBounds = !Array.isArray(bounds);
     const min = isBounds ? bounds.min : bounds;
@@ -261,9 +540,18 @@ export class MapViewer {
     this.controls.update();
   }
 
+  /** The horizontal direction the camera faces, as a unit vector in the XY plane. */
+  horizontalForward(): [number, number] {
+    const d = new THREE.Vector3();
+    this.camera.getWorldDirection(d);
+    const len = Math.hypot(d.x, d.y);
+    return len < 1e-6 ? [0, 1] : [d.x / len, d.y / len];
+  }
+
   /** Renders one frame immediately (used by tests and screenshots). */
   renderNow(): void {
     this.controls.update();
+    this.animateGhosts(1);
     this.renderer.render(this.scene, this.camera);
   }
 }

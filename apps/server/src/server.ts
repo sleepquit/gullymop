@@ -1,0 +1,213 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { extname, join, normalize, sep } from "node:path";
+import { WebSocketServer } from "ws";
+import type { ServerConfig } from "./config";
+import { RoomError, RoomManager, cleanName } from "./rooms";
+import { RateLimiter, signTicket, verifyTicket, type Role } from "./security";
+import { attachConnection } from "./sync";
+
+export interface RunningServer {
+  port: number;
+  config: ServerConfig;
+  manager: RoomManager;
+  close(): Promise<void>;
+}
+
+const TICKET_TTL_MS = 12 * 60 * 60 * 1000;
+const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".map": "application/json",
+};
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(text),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(text);
+}
+
+async function readJson(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new RoomError(413, "Request body is too large.");
+    chunks.push(chunk as Buffer);
+  }
+  if (size === 0) return {};
+  try {
+    const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("not an object");
+    return value as Record<string, unknown>;
+  } catch {
+    throw new RoomError(400, "Request body must be a JSON object.");
+  }
+}
+
+function serveStatic(config: ServerConfig, req: IncomingMessage, res: ServerResponse): boolean {
+  const dist = config.clientDist;
+  if (!dist || !existsSync(dist) || (req.method !== "GET" && req.method !== "HEAD")) return false;
+  const url = new URL(req.url ?? "/", "http://localhost");
+  let rel = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, "");
+  if (rel === "" || rel.endsWith(sep)) rel = join(rel, "index.html");
+  let file = join(dist, rel);
+  if (!file.startsWith(dist)) return false;
+  if (!existsSync(file) || !statSync(file).isFile()) file = join(dist, "index.html"); // single-page app
+  if (!existsSync(file)) return false;
+  const body = readFileSync(file);
+  res.writeHead(200, {
+    "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
+    "Content-Length": body.length,
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": file.includes(`${sep}assets${sep}`) ? "public, max-age=31536000, immutable" : "no-cache",
+  });
+  res.end(req.method === "HEAD" ? undefined : body);
+  return true;
+}
+
+export async function startServer(config: ServerConfig): Promise<RunningServer> {
+  const manager = new RoomManager(config);
+  const createLimiter = new RateLimiter(config.createsPerHour, 3_600_000);
+  const joinLimiter = new RateLimiter(30, 60_000);
+
+  const clientIp = (req: IncomingMessage): string => {
+    if (config.trustProxy) {
+      const forwarded = req.headers["x-forwarded-for"];
+      const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
+      if (first) return first;
+    }
+    return req.socket.remoteAddress ?? "unknown";
+  };
+
+  async function handleApi(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    const method = req.method ?? "GET";
+
+    if (method === "GET" && path === "/api/health") {
+      return sendJson(res, 200, { ok: true, rooms: manager.count });
+    }
+    if (method === "GET" && path === "/api/config") {
+      return sendJson(res, 200, { idleDays: config.idleDays, maxEditorsLimit: config.maxEditorsLimit });
+    }
+    if (method === "GET" && path === "/api/rooms") {
+      return sendJson(res, 200, { rooms: manager.list() });
+    }
+
+    if (method === "POST" && path === "/api/rooms") {
+      if (!createLimiter.take(clientIp(req))) throw new RoomError(429, "Too many rooms created. Try again later.");
+      const body = await readJson(req, config.maxMapBytes + 64 * 1024);
+      const { room, ownerKey } = manager.create({
+        name: cleanName(body["name"], "Untitled room"),
+        password: typeof body["password"] === "string" && body["password"] !== "" ? body["password"] : undefined,
+        maxEditors: typeof body["maxEditors"] === "number" ? body["maxEditors"] : undefined,
+        listed: typeof body["listed"] === "boolean" ? body["listed"] : undefined,
+        mapText: typeof body["mapText"] === "string" ? body["mapText"] : undefined,
+      });
+      return sendJson(res, 201, { room: manager.summary(room), ownerKey });
+    }
+
+    const m = /^\/api\/rooms\/([A-Za-z0-9]+)(?:\/(join))?$/.exec(path);
+    if (m) {
+      const room = manager.get(m[1]!);
+      if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
+
+      if (method === "GET" && !m[2]) return sendJson(res, 200, { room: manager.summary(room) });
+
+      if (method === "POST" && m[2] === "join") {
+        if (!joinLimiter.take(`${clientIp(req)}:${room.meta.id}`)) {
+          throw new RoomError(429, "Too many attempts. Wait a minute and try again.");
+        }
+        const body = await readJson(req, 16 * 1024);
+        const clientId = body["clientId"];
+        if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) throw new RoomError(400, "Invalid client id.");
+        if (!room.checkPassword(typeof body["password"] === "string" ? body["password"] : undefined)) {
+          throw new RoomError(401, "Wrong password.");
+        }
+        const role: Role = body["spectate"] === true || !room.hasFreeSeat(clientId) ? "spectator" : "editor";
+        const name = cleanName(body["name"], "Guest", 32);
+        const ticket = signTicket(
+          { roomId: room.meta.id, clientId, name, role, exp: Date.now() + TICKET_TTL_MS },
+          config.secret,
+        );
+        return sendJson(res, 200, { ticket, role, room: manager.summary(room) });
+      }
+
+      if (method === "DELETE" && !m[2]) {
+        const key = req.headers["x-owner-key"];
+        if (!manager.isOwner(room, Array.isArray(key) ? key[0] : key)) throw new RoomError(403, "Only the room owner can delete it.");
+        manager.delete(room.meta.id);
+        return sendJson(res, 200, { deleted: true });
+      }
+    }
+
+    throw new RoomError(404, "Not found.");
+  }
+
+  const http = createServer((req, res) => {
+    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    if (path.startsWith("/api/")) {
+      handleApi(req, res, path).catch((e: unknown) => {
+        if (e instanceof RoomError) return sendJson(res, e.status, { error: e.message });
+        console.error(e);
+        sendJson(res, 500, { error: "Internal error." });
+      });
+      return;
+    }
+    if (!serveStatic(config, req, res)) sendJson(res, 404, { error: "Not found." });
+  });
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+
+  http.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const m = /^\/ws\/([A-Za-z0-9]+)$/.exec(url.pathname);
+    const ticket = m ? verifyTicket(url.searchParams.get("ticket") ?? "", config.secret) : null;
+    const room = m ? manager.get(m[1]!) : undefined;
+    if (!m || !ticket || !room || ticket.roomId !== room.meta.id) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      if (ticket.role === "editor" && !room.hasFreeSeat(ticket.clientId)) {
+        ws.close(4001, "room full");
+        return;
+      }
+      attachConnection(
+        room,
+        ws,
+        { clientId: ticket.clientId, name: ticket.name, role: ticket.role, awarenessIds: new Set() },
+        () => manager.touch(room),
+      );
+    });
+  });
+
+  await new Promise<void>((resolve) => http.listen(config.port, config.host, resolve));
+  const port = (http.address() as AddressInfo).port;
+
+  return {
+    port,
+    config,
+    manager,
+    async close() {
+      manager.shutdown();
+      for (const client of wss.clients) client.terminate();
+      wss.close();
+      http.closeAllConnections();
+      await new Promise<void>((resolve) => http.close(() => resolve()));
+    },
+  };
+}

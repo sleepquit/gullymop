@@ -29,12 +29,22 @@ describe("buildScene", () => {
         const verts = b.positions.length / 3;
         expect(b.normals.length).toBe(verts * 3);
         expect(b.uvs.length).toBe(verts * 2);
+        expect(b.owners.length).toBe(verts / 3);
         for (let i = 0; i < verts; i++) {
           const len = Math.hypot(b.normals[i * 3]!, b.normals[i * 3 + 1]!, b.normals[i * 3 + 2]!);
           expect(len).toBeCloseTo(1);
         }
       }
     }
+  });
+
+  it("records which entity and brush each triangle belongs to", () => {
+    const wall = scene.batches.get("default")!.find((b) => b.texture === "base_wall")!;
+    const world = doc.entities[0]!;
+    for (const o of wall.owners) expect(o).toEqual({ entityId: world.id, brushId: world.primitives[0]!.id });
+    const signs = scene.batches.get("1")!.flatMap((b) => b.owners);
+    expect(signs.every((o) => o.entityId === doc.entities[3]!.id)).toBe(true);
+    expect(scene.points[0]!.entityId).toBe(doc.entities[2]!.id);
   });
 
   it("reports stats, bounds and point entities", () => {

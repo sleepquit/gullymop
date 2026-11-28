@@ -1,0 +1,25 @@
+{
+  "name": "@gullymop/doc",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Collaborative (Yjs) document model for maps, with merge-friendly editing operations",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@gullymop/mapcore": "workspace:*",
+    "yjs": "^13.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

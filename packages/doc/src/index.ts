@@ -1,0 +1,26 @@
+export {
+  INIT_ORIGIN,
+  LOCAL_ORIGIN,
+  docFormat,
+  initDocFromMap,
+  isInitialized,
+  roots,
+  toMapDoc,
+  type Geometry,
+  type Roots,
+} from "./model";
+export {
+  addBrush,
+  addEntity,
+  createUndoManager,
+  deleteBrushes,
+  deleteEntities,
+  entityOfBrush,
+  moveBrushes,
+  moveEntities,
+  removeProperty,
+  setProperty,
+  setTexture,
+  type OpOptions,
+} from "./ops";
+export { createStarterMap } from "./starter";

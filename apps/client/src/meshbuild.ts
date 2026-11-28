@@ -23,16 +23,25 @@ import {
 /** Faces with vertices beyond this are treated as unbounded and not drawn. */
 const DRAW_LIMIT = 1e5;
 
+/** Which entity and brush a triangle belongs to (for picking). */
+export interface OwnerRef {
+  entityId: string;
+  brushId: string;
+}
+
 export interface TextureBatch {
   texture: string;
   /** xyz per vertex, three vertices per triangle. */
   positions: Float32Array;
   normals: Float32Array;
   uvs: Float32Array;
+  /** One entry per triangle. */
+  owners: OwnerRef[];
 }
 
 export interface PointMarker {
   entityIndex: number;
+  entityId: string;
   classname: string;
   origin: Vec3;
   size: { min: Vec3; max: Vec3 };
@@ -94,6 +103,7 @@ interface Accumulator {
   positions: number[];
   normals: number[];
   uvs: number[];
+  owners: OwnerRef[];
 }
 
 function isHelperEntity(type: string | undefined): boolean {
@@ -140,7 +150,7 @@ export function buildScene(input: BuildInput): BuiltScene {
     let perLayer = acc.get(layerId);
     if (!perLayer) acc.set(layerId, (perLayer = new Map()));
     let a = perLayer.get(texture);
-    if (!a) perLayer.set(texture, (a = { positions: [], normals: [], uvs: [] }));
+    if (!a) perLayer.set(texture, (a = { positions: [], normals: [], uvs: [], owners: [] }));
     return a;
   };
 
@@ -158,6 +168,7 @@ export function buildScene(input: BuildInput): BuiltScene {
       stats.brushes++;
       stats.faces += prim.faces.length;
       const geometry = computeBrushGeometry(prim);
+      const owner: OwnerRef = { entityId: entity.id, brushId: prim.id };
 
       geometry.faces.forEach((fg, faceIndex) => {
         const face = prim.faces[faceIndex]!;
@@ -183,6 +194,7 @@ export function buildScene(input: BuildInput): BuiltScene {
           push(0);
           push(i);
           push(i + 1);
+          a.owners.push(owner);
           stats.triangles++;
         }
       });
@@ -225,6 +237,7 @@ export function buildScene(input: BuildInput): BuiltScene {
         const def = entityDefs ? flattenEntityDef(entityDefs, name) : undefined;
         points.push({
           entityIndex,
+          entityId: entity.id,
           classname: name,
           origin,
           size: def?.size ?? { min: [-8, -8, -8], max: [8, 8, 8] },
@@ -248,6 +261,7 @@ export function buildScene(input: BuildInput): BuiltScene {
         positions: new Float32Array(a.positions),
         normals: new Float32Array(a.normals),
         uvs: new Float32Array(a.uvs),
+        owners: a.owners,
       })),
     );
   }

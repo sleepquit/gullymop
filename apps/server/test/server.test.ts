@@ -1,0 +1,295 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as Y from "yjs";
+import { WebSocket } from "ws";
+import { WebsocketProvider } from "y-websocket";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { classname, getProperty, parseMap, serializeMap } from "@gullymop/mapcore";
+import { setProperty, toMapDoc } from "@gullymop/doc";
+import { loadConfig } from "../src/config";
+import { startServer, type RunningServer } from "../src/server";
+
+const fixture = (name: string): string =>
+  readFileSync(join(__dirname, "..", "..", "..", "packages", "mapcore", "test", "fixtures", name), "utf8");
+
+let dir: string;
+let server: RunningServer;
+const providers: WebsocketProvider[] = [];
+
+const startIn = (dataDir: string): Promise<RunningServer> =>
+  startServer(loadConfig({}, { port: 0, host: "127.0.0.1", dataDir, clientDist: undefined }));
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "gullymop-test-"));
+  server = await startIn(dir);
+});
+
+afterEach(async () => {
+  for (const p of providers.splice(0)) p.destroy();
+  await server.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const url = (path: string): string => `http://127.0.0.1:${server.port}${path}`;
+
+async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const res = await fetch(url(path), {
+    method,
+    headers: { "Content-Type": "application/json", ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return { status: res.status, body: (await res.json()) as any };
+}
+
+async function createRoom(input: Record<string, unknown> = {}) {
+  const res = await api("POST", "/api/rooms", { name: "Test room", ...input });
+  expect(res.status).toBe(201);
+  return res.body as { room: { id: string }; ownerKey: string };
+}
+
+async function waitFor(cond: () => boolean, ms = 5000): Promise<void> {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > ms) throw new Error("timed out waiting for condition");
+    await new Promise((r) => setTimeout(r, 15));
+  }
+}
+
+interface Client {
+  status: 200;
+  doc: Y.Doc;
+  provider: WebsocketProvider;
+  role: string;
+}
+interface Refused {
+  status: number;
+  error: string;
+}
+
+async function joinRoom(
+  roomId: string,
+  opts: { name?: string; password?: string; clientId?: string; spectate?: boolean } = {},
+): Promise<Client | Refused> {
+  const clientId = opts.clientId ?? `client-${Math.random().toString(36).slice(2, 12)}`;
+  const res = await api("POST", `/api/rooms/${roomId}/join`, { name: "Tester", ...opts, clientId });
+  if (res.status !== 200) return { status: res.status, error: res.body.error as string };
+  const doc = new Y.Doc();
+  const provider = new WebsocketProvider(`ws://127.0.0.1:${server.port}/ws`, roomId, doc, {
+    WebSocketPolyfill: WebSocket as unknown as typeof globalThis.WebSocket,
+    params: { ticket: res.body.ticket },
+    disableBc: true,
+  });
+  providers.push(provider);
+  await waitFor(() => provider.synced);
+  return { status: 200, doc, provider, role: res.body.role as string };
+}
+
+async function connected(roomId: string, opts: Parameters<typeof joinRoom>[1] = {}): Promise<Client> {
+  const c = await joinRoom(roomId, opts);
+  if (!("doc" in c)) throw new Error(`join failed: ${JSON.stringify(c)}`);
+  return c;
+}
+
+describe("room API", () => {
+  it("creates a starter room, lists it, and hides password hashes", async () => {
+    const { room } = await createRoom({ name: "  Hello  ", password: "pw" });
+    const list = await api("GET", "/api/rooms");
+    expect(list.body.rooms).toHaveLength(1);
+    expect(list.body.rooms[0]).toMatchObject({
+      id: room.id,
+      name: "Hello",
+      hasPassword: true,
+      maxEditors: 4,
+      editors: 0,
+      format: "valve",
+    });
+    expect(JSON.stringify(list.body)).not.toMatch(/hash|salt|ownerKey/i);
+  });
+
+  it("can keep a room unlisted", async () => {
+    await createRoom({ listed: false });
+    expect((await api("GET", "/api/rooms")).body.rooms).toEqual([]);
+  });
+
+  it("seeds a room from an uploaded map, byte for byte", async () => {
+    const text = fixture("valve-layers.map");
+    const { room } = await createRoom({ mapText: text });
+    const c = await connected(room.id);
+    expect(serializeMap(toMapDoc(c.doc))).toBe(text);
+  });
+
+  it("rejects a broken map with a readable error", async () => {
+    const res = await api("POST", "/api/rooms", { name: "x", mapText: '{ "classname" "worldspawn"' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/Could not read the map/);
+  });
+
+  it("clamps the editor limit to the server maximum", async () => {
+    const { room } = await createRoom({ maxEditors: 999 });
+    expect((await api("GET", `/api/rooms/${room.id}`)).body.room.maxEditors).toBe(8);
+  });
+
+  it("only the owner can delete a room", async () => {
+    const { room, ownerKey } = await createRoom();
+    expect((await api("DELETE", `/api/rooms/${room.id}`, undefined, { "X-Owner-Key": "nope" })).status).toBe(403);
+    expect((await api("DELETE", `/api/rooms/${room.id}`, undefined, { "X-Owner-Key": ownerKey })).status).toBe(200);
+    expect((await api("GET", `/api/rooms/${room.id}`)).status).toBe(404);
+  });
+
+  it("rate limits room creation", async () => {
+    const limited = await startServer(
+      loadConfig({}, { port: 0, host: "127.0.0.1", dataDir: join(dir, "limited"), clientDist: undefined, createsPerHour: 2 }),
+    );
+    try {
+      const post = () =>
+        fetch(`http://127.0.0.1:${limited.port}/api/rooms`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "r" }),
+        }).then((r) => r.status);
+      expect([await post(), await post(), await post()]).toEqual([201, 201, 429]);
+    } finally {
+      await limited.close();
+    }
+  });
+});
+
+describe("passwords and tickets", () => {
+  it("requires the right password to join", async () => {
+    const { room } = await createRoom({ password: "secret" });
+    expect(await joinRoom(room.id)).toMatchObject({ status: 401 });
+    expect(await joinRoom(room.id, { password: "wrong" })).toMatchObject({ status: 401 });
+    expect(await joinRoom(room.id, { password: "secret" })).toMatchObject({ status: 200, role: "editor" });
+  });
+
+  it("refuses a WebSocket without a valid ticket", async () => {
+    const { room } = await createRoom();
+    const outcome = await new Promise<string>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws/${room.id}?ticket=forged.ticket`);
+      ws.on("open", () => resolve("open"));
+      ws.on("error", () => resolve("refused"));
+      ws.on("unexpected-response", () => resolve("refused"));
+    });
+    expect(outcome).toBe("refused");
+  });
+});
+
+describe("live collaboration", () => {
+  it("shares edits between two clients in both directions", async () => {
+    const { room } = await createRoom({ mapText: fixture("standard-basic.map") });
+    const a = await connected(room.id);
+    const b = await connected(room.id);
+    const lightId = toMapDoc(a.doc).entities[1]!.id;
+
+    setProperty(a.doc, lightId, "light", "777");
+    await waitFor(() => getProperty(toMapDoc(b.doc).entities[1]!, "light") === "777");
+
+    setProperty(b.doc, lightId, "angle", "90");
+    await waitFor(() => getProperty(toMapDoc(a.doc).entities[1]!, "angle") === "90");
+
+    // Both edits are in place on both sides.
+    expect(toMapDoc(a.doc)).toEqual(toMapDoc(b.doc));
+  });
+
+  it("a late joiner receives the current state", async () => {
+    const { room } = await createRoom({ mapText: fixture("standard-basic.map") });
+    const a = await connected(room.id);
+    setProperty(a.doc, toMapDoc(a.doc).entities[1]!.id, "light", "123");
+    await waitFor(() => server.manager.get(room.id)!.doc.getMap("entities").size > 0);
+    await new Promise((r) => setTimeout(r, 100));
+    const late = await connected(room.id);
+    await waitFor(() => getProperty(toMapDoc(late.doc).entities[1]!, "light") === "123");
+  });
+
+  it("shares presence between clients and clears it on disconnect", async () => {
+    const { room } = await createRoom();
+    const a = await connected(room.id);
+    const b = await connected(room.id);
+    a.provider.awareness.setLocalStateField("user", { name: "Ana" });
+    await waitFor(() => [...b.provider.awareness.getStates().values()].some((s) => (s as any).user?.name === "Ana"));
+
+    a.provider.destroy();
+    await waitFor(() => ![...b.provider.awareness.getStates().values()].some((s) => (s as any).user?.name === "Ana"));
+  });
+
+  it("counts editors and spectators in the room list", async () => {
+    const { room } = await createRoom({ maxEditors: 1 });
+    await connected(room.id);
+    await connected(room.id, { spectate: true });
+    await waitFor(() => {
+      const s = server.manager.summary(server.manager.get(room.id)!);
+      return s.editors === 1 && s.spectators === 1;
+    });
+  });
+});
+
+describe("seats and spectators", () => {
+  it("gives spectator access when editor seats are full, and ignores their edits", async () => {
+    const { room } = await createRoom({ maxEditors: 1, mapText: fixture("standard-basic.map") });
+    const editor = await connected(room.id, { name: "Ed" });
+    const watcher = await connected(room.id, { name: "Watcher" });
+    expect(editor.role).toBe("editor");
+    expect(watcher.role).toBe("spectator");
+
+    const lightId = toMapDoc(editor.doc).entities[1]!.id;
+
+    // The spectator tries to edit: stays local, never reaches the server or the editor.
+    setProperty(watcher.doc, lightId, "light", "666");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(getProperty(toMapDoc(server.manager.get(room.id)!.doc).entities[1]!, "light")).toBe("300");
+    expect(getProperty(toMapDoc(editor.doc).entities[1]!, "light")).toBe("300");
+
+    // But the spectator sees the editor's changes.
+    setProperty(editor.doc, lightId, "angle", "10");
+    await waitFor(() => getProperty(toMapDoc(watcher.doc).entities[1]!, "angle") === "10");
+  });
+
+  it("lets the same person reconnect into their own seat", async () => {
+    const { room } = await createRoom({ maxEditors: 1 });
+    const first = await connected(room.id, { clientId: "same-person-1" });
+    expect(first.role).toBe("editor");
+    const again = await connected(room.id, { clientId: "same-person-1" });
+    expect(again.role).toBe("editor");
+  });
+});
+
+describe("persistence and expiry", () => {
+  it("keeps rooms across a restart", async () => {
+    const { room } = await createRoom({ name: "Survivor", mapText: fixture("standard-basic.map") });
+    const a = await connected(room.id);
+    setProperty(a.doc, toMapDoc(a.doc).entities[1]!.id, "light", "4242");
+    await waitFor(() => getProperty(toMapDoc(server.manager.get(room.id)!.doc).entities[1]!, "light") === "4242");
+
+    for (const p of providers.splice(0)) p.destroy();
+    await server.close();
+    server = await startIn(dir);
+
+    const list = (await api("GET", "/api/rooms")).body.rooms;
+    expect(list.map((r: any) => r.name)).toEqual(["Survivor"]);
+    const b = await connected(room.id);
+    expect(getProperty(toMapDoc(b.doc).entities[1]!, "light")).toBe("4242");
+    expect(classname(toMapDoc(b.doc).entities[0]!)).toBe("worldspawn");
+  });
+
+  it("deletes empty rooms after the idle period but keeps occupied and pinned ones", async () => {
+    const empty = await createRoom({ name: "empty" });
+    const busy = await createRoom({ name: "busy" });
+    const pinned = await createRoom({ name: "pinned" });
+    server.manager.get(pinned.room.id)!.meta.pinned = true;
+    await connected(busy.room.id);
+
+    const eightDays = Date.now() + 8 * 86_400_000;
+    expect(server.manager.sweepExpired(Date.now() + 6 * 86_400_000)).toEqual([]);
+    expect(server.manager.sweepExpired(eightDays)).toEqual([empty.room.id]);
+    expect((await api("GET", `/api/rooms/${empty.room.id}`)).status).toBe(404);
+    expect((await api("GET", `/api/rooms/${busy.room.id}`)).status).toBe(200);
+    expect((await api("GET", `/api/rooms/${pinned.room.id}`)).status).toBe(200);
+  });
+
+  it("reports when a room will expire", async () => {
+    await createRoom();
+    const [room] = (await api("GET", "/api/rooms")).body.rooms;
+    expect(room.expiresAt - room.lastActivity).toBe(7 * 86_400_000);
+  });
+});

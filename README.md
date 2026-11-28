@@ -28,8 +28,9 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design decisions so far.
 | Path | What |
 |---|---|
 | `packages/mapcore` | `.map` model, parser and serializer, brush geometry, FGD and `GameConfig.cfg` readers, TrenchBroom layer helpers (TypeScript) |
-| `apps/client` | Browser app (Vite + three.js). Currently a read-only map viewer |
-| `apps/server` | *(planned)* room server: sync, persistence, chat, admin |
+| `packages/doc` | Shared Yjs map document: model, editing operations, per-user undo |
+| `apps/client` | Browser app (Vite + three.js): map viewer and room editor |
+| `apps/server` | Room server: REST + WebSocket sync, persistence, expiry (chat and admin planned) |
 
 ## Development
 
@@ -62,6 +63,23 @@ Open the printed address, then:
   Q/E for down/up, Shift to go faster.
 
 Quake `.wad` and `.pak` texture packages are not read yet; use extracted images.
+
+### Collaborate in a room
+
+```sh
+pnpm --filter @gullymop/server dev      # http://localhost:8787
+pnpm --filter @gullymop/client dev      # Vite proxies /api and /ws to the server
+```
+
+Enter a name, then **Create room from this map** (or from the starter map if
+nothing is loaded). Others pick the room from the list, or open the room link
+(`#room=<id>`), and everyone edits the same map live. Click selects (Shift
+adds), arrow keys move the selection on an 8-unit grid (Alt = 1, Ctrl = 64),
+Page Up/Down moves vertically, Delete removes, Ctrl+Z undoes only your own
+edits. Collaborators appear as ghosts with name labels, and their selections
+are outlined in their color. **Download .map** exports the current map.
+Rooms expire after 7 idle days (`GULLYMOP_IDLE_DAYS`); server data lives in
+`data/` (`GULLYMOP_DATA_DIR`).
 
 ### Check your own maps
 

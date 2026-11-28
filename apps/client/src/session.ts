@@ -1,0 +1,157 @@
+import * as Y from "yjs";
+import { WebsocketProvider } from "y-websocket";
+import {
+  createUndoManager,
+  isInitialized,
+  toMapDoc,
+} from "@gullymop/doc";
+import type { MapDoc } from "@gullymop/mapcore";
+import { joinRoom, type RoomSummary } from "./api";
+
+/** What each person shares with everyone else through Yjs awareness. */
+export interface PresenceState {
+  user: { name: string; color: string; clientId: string };
+  camera?: { position: [number, number, number]; direction: [number, number, number] };
+  selection?: { entities: string[]; brushes: string[] };
+}
+
+export interface Peer {
+  awarenessId: number;
+  clientId: string;
+  name: string;
+  color: string;
+  camera?: PresenceState["camera"];
+  selection?: PresenceState["selection"];
+}
+
+const COLORS = ["#ff6b81", "#4dabf7", "#51cf66", "#fcc419", "#b197fc", "#ff922b", "#22b8cf", "#f06595"];
+
+export function colorFor(clientId: string): string {
+  let h = 0;
+  for (let i = 0; i < clientId.length; i++) h = (h * 31 + clientId.charCodeAt(i)) >>> 0;
+  return COLORS[h % COLORS.length]!;
+}
+
+/** One id per browser tab, so two tabs of the same browser count as two people. */
+export function tabClientId(): string {
+  try {
+    let id = sessionStorage.getItem("gullymop.clientId");
+    if (!id) {
+      id = crypto.randomUUID().replace(/-/g, "");
+      sessionStorage.setItem("gullymop.clientId", id);
+    }
+    return id;
+  } catch {
+    return crypto.randomUUID().replace(/-/g, "");
+  }
+}
+
+export type ConnectionState = "connecting" | "connected" | "disconnected";
+
+export class Session {
+  readonly doc = new Y.Doc();
+  readonly undo: Y.UndoManager;
+  readonly role: "editor" | "spectator";
+  room: RoomSummary;
+  state: ConnectionState = "connecting";
+  synced = false;
+
+  onDoc: (() => void) | undefined;
+  onPeers: (() => void) | undefined;
+  onState: (() => void) | undefined;
+
+  private provider: WebsocketProvider;
+  private presence: PresenceState;
+
+  private constructor(
+    readonly roomId: string,
+    ticket: string,
+    role: "editor" | "spectator",
+    room: RoomSummary,
+    user: PresenceState["user"],
+  ) {
+    this.role = role;
+    this.room = room;
+    this.presence = { user };
+    this.undo = createUndoManager(this.doc);
+
+    const base = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+    this.provider = new WebsocketProvider(base, roomId, this.doc, { params: { ticket } });
+    this.provider.awareness.setLocalState(this.presence);
+
+    this.provider.on("status", (e: { status: ConnectionState }) => {
+      this.state = e.status;
+      this.onState?.();
+    });
+    this.provider.on("sync", (synced: boolean) => {
+      this.synced = synced;
+      this.onDoc?.();
+      this.onState?.();
+    });
+    this.provider.awareness.on("change", () => this.onPeers?.());
+    this.doc.on("update", () => this.onDoc?.());
+  }
+
+  static async join(
+    roomId: string,
+    input: { name: string; password?: string; spectate?: boolean },
+  ): Promise<Session> {
+    const clientId = tabClientId();
+    const result = await joinRoom(roomId, { clientId, ...input });
+    return new Session(roomId, result.ticket, result.role, result.room, {
+      name: input.name || "Guest",
+      color: colorFor(clientId),
+      clientId,
+    });
+  }
+
+  get ready(): boolean {
+    return this.synced && isInitialized(this.doc);
+  }
+
+  mapDoc(): MapDoc {
+    return toMapDoc(this.doc);
+  }
+
+  get user(): PresenceState["user"] {
+    return this.presence.user;
+  }
+
+  setCamera(position: [number, number, number], direction: [number, number, number]): void {
+    this.presence = { ...this.presence, camera: { position, direction } };
+    this.provider.awareness.setLocalState(this.presence);
+  }
+
+  setSelection(entities: string[], brushes: string[]): void {
+    this.presence = { ...this.presence, selection: { entities, brushes } };
+    this.provider.awareness.setLocalState(this.presence);
+  }
+
+  peers(): Peer[] {
+    const out: Peer[] = [];
+    const seen = new Set<string>();
+    for (const [awarenessId, raw] of this.provider.awareness.getStates()) {
+      const s = raw as Partial<PresenceState>;
+      if (awarenessId === this.doc.clientID || !s.user) continue;
+      if (s.user.clientId === this.presence.user.clientId) continue;
+      if (seen.has(s.user.clientId)) continue;
+      seen.add(s.user.clientId);
+      out.push({
+        awarenessId,
+        clientId: s.user.clientId,
+        name: s.user.name,
+        color: s.user.color,
+        ...(s.camera ? { camera: s.camera } : {}),
+        ...(s.selection ? { selection: s.selection } : {}),
+      });
+    }
+    return out;
+  }
+
+  leave(): void {
+    this.provider.awareness.setLocalState(null);
+    this.provider.destroy();
+    this.undo.destroy();
+    this.doc.destroy();
+  }
+}

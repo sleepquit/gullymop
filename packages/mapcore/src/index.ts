@@ -16,7 +16,7 @@ export {
   type Plane,
   type TextureSize,
 } from "./geometry";
-export { createBoxBrush } from "./brush";
+export { createBoxBrush, translateBrush, translateFace } from "./brush";
 export { DEFAULT_LAYER_ID, resolveTbLayers, type TbLayer, type TbLayerInfo } from "./tb";
 export {
   GameConfigError,

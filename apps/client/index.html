@@ -40,6 +40,55 @@
           <button id="frame">Frame all</button>
         </section>
 
+        <section id="rooms">
+          <h2>Collaborate</h2>
+          <label class="row">
+            Name
+            <input id="user-name" type="text" maxlength="32" placeholder="Guest" />
+          </label>
+
+          <div id="lobby">
+            <div class="row-inline">
+              <input id="room-name" type="text" maxlength="60" placeholder="Room name" />
+              <input id="room-password" type="password" placeholder="Password (optional)" />
+            </div>
+            <label class="row">
+              Editors
+              <input id="room-max" type="number" min="1" max="8" value="4" />
+            </label>
+            <button id="room-create" class="primary">Create room from this map</button>
+            <div class="row-inline">
+              <span class="sub">Open rooms</span>
+              <button id="rooms-refresh" class="small">Refresh</button>
+            </div>
+            <input id="join-password" type="password" placeholder="Password for rooms that need one" />
+            <ul id="room-list" class="list"></ul>
+          </div>
+
+          <div id="inroom" class="hidden">
+            <div id="room-title"></div>
+            <div id="room-status" class="hint"></div>
+            <ul id="peers" class="list"></ul>
+            <div class="buttons">
+              <button id="add-box">Add box</button>
+              <button id="undo">Undo</button>
+              <button id="redo">Redo</button>
+              <button id="delete-sel">Delete</button>
+            </div>
+            <div class="buttons">
+              <button id="export-map" class="primary">Download .map</button>
+              <button id="copy-link">Copy link</button>
+              <button id="leave">Leave</button>
+            </div>
+            <p id="expiry-note" class="hint"></p>
+            <div id="inspector"></div>
+            <p class="hint">
+              Click to select (Shift adds). Arrows move on the grid (8 units; Alt = 1, Ctrl = 64),
+              Page Up/Down moves up and down, Delete removes, Ctrl+Z undoes.
+            </p>
+          </div>
+        </section>
+
         <div id="messages"></div>
 
         <section id="info"></section>
