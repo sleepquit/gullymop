@@ -357,6 +357,49 @@ export class MapViewer {
   invertLook = false;
 
   /** Asks for a redraw on the next frame. */
+  /**
+   * A small picture of a model (for the entity browser), drawn off screen
+   * with the same WebGL context. Returns a data: URL, or null when WebGL fails.
+   */
+  renderThumbnail(parts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }>, bounds: { min: Vec3; max: Vec3 }, size = 64): string | null {
+    const r = this.renderer;
+    const scene = new THREE.Scene();
+    for (const p of parts) scene.add(new THREE.Mesh(p.geometry, p.material));
+    const c = new THREE.Vector3((bounds.min[0] + bounds.max[0]) / 2, (bounds.min[1] + bounds.max[1]) / 2, (bounds.min[2] + bounds.max[2]) / 2);
+    const radius = Math.max(1, Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]) / 2);
+    const camera = new THREE.PerspectiveCamera(35, 1, radius / 50, radius * 20);
+    camera.up.set(0, 0, 1);
+    const dir = new THREE.Vector3(1, -1.4, 0.9).normalize();
+    camera.position.copy(c).addScaledVector(dir, radius / Math.sin((35 / 2) * (Math.PI / 180)));
+    camera.lookAt(c);
+    const target = new THREE.WebGLRenderTarget(size, size, { colorSpace: THREE.SRGBColorSpace });
+    const pixels = new Uint8Array(size * size * 4);
+    const oldColor = r.getClearColor(new THREE.Color());
+    const oldAlpha = r.getClearAlpha();
+    try {
+      r.setScissorTest(false);
+      r.setRenderTarget(target);
+      r.setClearColor(0x000000, 0);
+      r.clear();
+      r.render(scene, camera);
+      r.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+    } catch {
+      return null;
+    } finally {
+      r.setRenderTarget(null);
+      r.setClearColor(oldColor, oldAlpha);
+      target.dispose();
+      this.invalidate();
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const img = new ImageData(size, size);
+    // WebGL rows run bottom up.
+    for (let y = 0; y < size; y++) img.data.set(pixels.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
+    canvas.getContext("2d")?.putImageData(img, 0, 0);
+    return canvas.toDataURL("image/png");
+  }
+
   invalidate(): void {
     this.dirty = true;
   }

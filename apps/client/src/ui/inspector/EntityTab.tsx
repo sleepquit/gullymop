@@ -2,6 +2,7 @@ import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { classname, flattenEntityDef, getProperty, isPointEntity, type Entity, type EntityDef, type PropertyDef } from "@gullymop/mapcore";
 import { createPointEntity, makeBrushEntity, removeEntityProperty, setEntityProperty } from "../../app/edit";
+import * as C from "../../app/controller";
 import * as S from "../../app/store";
 import { isContainerEntity } from "../../selection";
 import { ENTITY_DRAG_TYPE } from "../ViewArea";
@@ -283,13 +284,14 @@ export function EntityTab(): JSX.Element {
                   onDblClick={() => (point ? createPointEntity(d.classname) : makeBrushEntity(d.classname))}
                   onDragStart={(e) => e.dataTransfer?.setData(ENTITY_DRAG_TYPE, d.classname)}
                 >
-                  <span class="tile swatch" style={{ background: `rgb(${c.map((x) => Math.round(x * 255)).join(",")})` }} />
+                  <ClassIcon classname={d.classname} color={c} />
                   <span class="grow mono">{d.classname}</span>
                   <span class="sub">{point ? "point" : "brush"}</span>
                 </li>
               );
             })}
           </ul>
+          {picked && C.classThumbnail(picked, 96) ? <img class="entity-preview" src={C.classThumbnail(picked, 96)!} alt={`Model of ${picked}`} width={96} height={96} /> : null}
           {picked ? (
             <div class="row wrap">
               {defs && isPointEntity(flattenEntityDef(defs, picked) ?? ({ kind: "pointclass" } as EntityDef)) ? (
@@ -328,4 +330,11 @@ export function EntityTab(): JSX.Element {
       ) : null}
     </>
   );
+}
+
+/** The class's model as a small picture when it has one, else its color. */
+function ClassIcon(props: { classname: string; color: [number, number, number] }): JSX.Element {
+  const thumb = C.classThumbnail(props.classname, 40);
+  if (thumb) return <img class="tile swatch model-thumb" src={thumb} alt="" width={20} height={20} />;
+  return <span class="tile swatch" style={{ background: `rgb(${props.color.map((x) => Math.round(x * 255)).join(",")})` }} />;
 }

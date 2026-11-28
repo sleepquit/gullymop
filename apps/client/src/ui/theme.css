@@ -1412,3 +1412,15 @@ select.field {
   width: 176px;
   margin: 0 12px 0 0;
 }
+
+.model-thumb {
+  background: var(--sunken, #2b2f33);
+  object-fit: contain;
+}
+
+.entity-preview {
+  display: block;
+  margin: 6px auto;
+  background: #23272a;
+  box-shadow: var(--sunken-thin);
+}

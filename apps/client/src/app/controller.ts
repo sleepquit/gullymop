@@ -10,6 +10,9 @@ import {
 } from "@gullymop/doc";
 import {
   describeDuplicateKeys,
+  flattenEntityDef,
+  modelAttribute,
+  resolveModel,
   indexEntities,
   loadFgd,
   parseGameConfig,
@@ -58,6 +61,7 @@ export const vfs = new VirtualFs();
 export const textures = new TextureLibrary();
 export const models = new ModelLibrary(vfs, () => textures.quakePalette(), (name) => textures.uploadableFileFor(name));
 models.onLoaded = () => {
+  S.modelVersion.value++;
   const scene = S.built.value;
   if (!scene) return;
   viewer.setContent(scene, textures, S.hiddenLayers.value, { keepCamera: true });
@@ -94,6 +98,7 @@ async function refreshResources(): Promise<void> {
   textures.setMaterialConfig(S.gameConfig.value?.materials);
   textures.setFiles(vfs.entries());
   models.clear();
+  thumbs.clear();
   const wads = await textures.indexWads(vfs.entries());
   const shaders = await textures.indexShaders(vfs.entries());
   if (shaders > 0) S.logMessage("info", `Read ${shaders} Quake 3 shader${shaders === 1 ? "" : "s"}.`);
@@ -980,6 +985,28 @@ export async function openReview(id: string): Promise<void> {
   } catch (e) {
     S.notify("error", errorText(e));
   }
+}
+
+const thumbs = new Map<string, string | null>();
+
+/**
+ * A picture of the model an entity class shows (for the entity browser), or
+ * null while it loads or when it has none. Pictures are kept per model.
+ */
+export function classThumbnail(classname: string, size = 64): string | null {
+  void S.modelVersion.value; // redraw when models arrive
+  const defs = S.entityDefs.value;
+  const def = defs ? flattenEntityDef(defs, classname) : undefined;
+  const ref = def ? resolveModel(modelAttribute(def), () => undefined) : null;
+  if (!ref) return null;
+  const key = `${ref.path.toLowerCase()}|${ref.skin}|${ref.frame}|${size}`;
+  const hit = thumbs.get(key);
+  if (hit !== undefined) return hit;
+  const model = models.get(ref);
+  if (!model) return null;
+  const url = viewer.renderThumbnail(model.parts, model.bounds, size);
+  thumbs.set(key, url);
+  return url;
 }
 
 export function closeReview(): void {
