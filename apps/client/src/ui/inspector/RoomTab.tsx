@@ -362,6 +362,7 @@ function Review(): JSX.Element | null {
     );
   }
 
+  const people = C.reviewAuthors(diff);
   return (
     <div class="group">
       <span class="group-title">
@@ -370,6 +371,27 @@ function Review(): JSX.Element | null {
       <ul class="list" style={{ maxHeight: "200px" }}>
         {items.length > 0 ? items : <li class="empty-note">The map is identical to this checkpoint</li>}
       </ul>
+      {people.length > 0 ? (
+        <>
+          <span class="group-title" style={{ marginTop: "6px" }}>
+            By person
+          </span>
+          <ul class="list" style={{ maxHeight: "120px" }}>
+            {people.map((p) => (
+              <li>
+                <span class="grow">
+                  {p.name} · {plural(p.ids.size, "thing")} changed
+                </span>
+                <Btn
+                  text="Revert"
+                  title={`Put back only what ${p.name} changed since this checkpoint (others' work stays)`}
+                  run={() => C.revertPerson(p.ids)}
+                />
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
       <div class="row wrap" style={{ marginTop: "6px" }}>
         <button
           type="button"

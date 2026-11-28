@@ -318,6 +318,34 @@ describe("history: diff and restore", () => {
     expect(diff.changed.find((c) => c.id === checkpoint.entities[1]!.id)?.propsChanged).toBe(true);
   });
 
+  it("tells who changed what since a checkpoint, and reverts one person's work", async () => {
+    const { Y, api, doc, checkpoint } = await setup();
+    const sv = Y.encodeStateVector(doc);
+    // Two people, as two docs synced through updates.
+    const mara = new Y.Doc();
+    const jun = new Y.Doc();
+    Y.applyUpdate(mara, Y.encodeStateAsUpdate(doc));
+    Y.applyUpdate(jun, Y.encodeStateAsUpdate(doc));
+    const [b0, b1] = checkpoint.entities.flatMap((e) => e.primitives);
+    api.moveBrushes(mara, [b0!.id], [16, 0, 0]);
+    api.moveBrushes(jun, [b1!.id], [0, 16, 0]);
+    api.setProperty(jun, checkpoint.entities[1]!.id, "extra", "1");
+    for (const d of [mara, jun]) Y.applyUpdate(doc, Y.encodeStateAsUpdate(d));
+
+    const writers = api.writersSince(doc, sv);
+    expect([...(writers.get(b0!.id) ?? [])]).toEqual([mara.clientID]);
+    expect([...(writers.get(b1!.id) ?? [])]).toEqual([jun.clientID]);
+    expect([...(writers.get(checkpoint.entities[1]!.id) ?? [])]).toEqual([jun.clientID]);
+    expect(writers.has(checkpoint.entities[2]!.id)).toBe(false);
+
+    const byJun = (id: string) => writers.get(id)?.has(jun.clientID) ?? false;
+    api.restoreAll(doc, checkpoint, undefined, byJun);
+    const diff = api.diffAgainst(api.toMapDoc(doc), checkpoint);
+    // Only Mara's move is left.
+    expect(diff.changed.flatMap((c) => c.changedPrimitives.map((p) => p.id))).toEqual([b0!.id]);
+    expect(diff.changed.some((c) => c.propsChanged)).toBe(false);
+  });
+
   it("restores one deleted brush without touching other work", async () => {
     const { api, doc, checkpoint } = await setup();
     const world = checkpoint.entities[0]!;

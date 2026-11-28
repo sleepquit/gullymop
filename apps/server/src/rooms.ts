@@ -52,7 +52,12 @@ export interface CheckpointInfo {
 export interface CheckpointData {
   map: MapDoc;
   textures: Record<string, TextureEntry>;
+  /** Yjs state vector at the time (base64), to tell which edits came after. */
+  stateVector?: string;
 }
+
+/** How many Yjs client ids are remembered per room for "who changed this". */
+export const MAX_AUTHORS = 1000;
 
 export const MAX_MANUAL_CHECKPOINTS = 30;
 export const MAX_AUTO_CHECKPOINTS = 60;
@@ -85,6 +90,8 @@ export interface RoomMeta {
   full?: boolean;
   /** What was deleted lately, newest last (see deletions.ts). */
   recentlyDeleted?: DeletedItem[];
+  /** Display name behind each Yjs client id ("c" + id) that edited the map, oldest first. */
+  authors?: Record<string, string>;
 }
 
 export interface RoomStats {
@@ -401,6 +408,20 @@ export class RoomManager {
   }
 
   private attach(room: Room, doc: Y.Doc): void {
+    // Remember whose edits are whose, for "revert this person's changes".
+    doc.on("update", (update: Uint8Array, origin: unknown) => {
+      const conn = origin && typeof origin === "object" ? room.conns.get(origin as WebSocket) : undefined;
+      if (!conn) return;
+      const authors = (room.meta.authors ??= {});
+      for (const client of Y.parseUpdateMeta(update).from.keys()) {
+        const key = `c${client}`; // not a bare number, so keys keep insertion order
+        if (authors[key] === conn.name) continue;
+        delete authors[key];
+        authors[key] = conn.name;
+        const keys = Object.keys(authors);
+        if (keys.length > MAX_AUTHORS) delete authors[keys[0]!];
+      }
+    });
     trackDeletions(
       doc,
       (origin) => (origin && typeof origin === "object" ? (room.conns.get(origin as WebSocket)?.name ?? null) : null),
@@ -634,8 +655,9 @@ export class RoomManager {
     }
     const map = toMapDoc(room.doc);
     const textures = Object.fromEntries(textureManifest(room.doc));
-    const json = JSON.stringify({ map, textures } satisfies CheckpointData);
-    const digest = createHash("sha256").update(json).digest("hex");
+    const digest = createHash("sha256").update(JSON.stringify({ map, textures })).digest("hex");
+    const stateVector = Buffer.from(Y.encodeStateVector(room.doc)).toString("base64");
+    const json = JSON.stringify({ map, textures, stateVector } satisfies CheckpointData);
     if (opts.auto && list.at(-1)?.digest === digest) return null;
 
     const gz = gzipSync(json);

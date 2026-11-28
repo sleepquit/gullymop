@@ -8,7 +8,7 @@ import { WebSocket } from "ws";
 import { WebsocketProvider } from "y-websocket";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { classname, getProperty, parseMap, serializeMap } from "@gullymop/mapcore";
-import { deleteBrushes, deleteEntities, insertObjects, setProperty, toMapDoc } from "@gullymop/doc";
+import { deleteBrushes, deleteEntities, insertObjects, setProperty, toMapDoc, writersSince } from "@gullymop/doc";
 import { loadConfig } from "../src/config";
 import { startServer, type RunningServer } from "../src/server";
 
@@ -808,6 +808,21 @@ describe("checkpoints", () => {
     const old = await api("GET", `/api/rooms/${room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(tk));
     const props = old.body.map.entities[1].properties as Array<[string, string]>;
     expect(props.find(([k]) => k === "light")?.[1]).not.toBe("999");
+  });
+
+  it("says who made the edits after a checkpoint", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const peer = await connected(room.id, { name: "Bea" });
+    const made = await api("POST", `/api/rooms/${room.id}/checkpoints`, {}, auth(tk));
+    const light = toMapDoc(peer.doc).entities[1]!;
+    setProperty(peer.doc, light.id, "light", "321");
+    await waitFor(() => getProperty(toMapDoc(server.manager.get(room.id)!.doc).entities[1]!, "light") === "321");
+    const old = await api("GET", `/api/rooms/${room.id}/checkpoints/${made.body.checkpoint.id}`, undefined, auth(tk));
+    expect(typeof old.body.stateVector).toBe("string");
+    expect(old.body.authors[`c${peer.doc.clientID}`]).toBe("Bea");
+    const writers = writersSince(server.manager.get(room.id)!.doc, Buffer.from(old.body.stateVector, "base64"));
+    expect([...writers.get(light.id)!]).toEqual([peer.doc.clientID]);
   });
 
   it("needs a ticket for the room; spectators can read but not change", async () => {

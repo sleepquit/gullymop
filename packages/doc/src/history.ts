@@ -135,24 +135,66 @@ export function restoreProperties(doc: Y.Doc, old: Entity, options?: OpOptions):
 /**
  * Makes the live map match the old copy: re-adds what was deleted, reverts what
  * changed and removes what was added since. One undo step. The worldspawn is never removed.
+ *
+ * With `only`, just the entities and brushes it accepts (by id) are put back:
+ * "revert this person's changes".
  */
-export function restoreAll(doc: Y.Doc, old: MapDoc, options?: OpOptions): HistoryDiff {
+export function restoreAll(doc: Y.Doc, old: MapDoc, options?: OpOptions, only?: (id: string) => boolean): HistoryDiff {
   const diff = diffAgainst(toMapDoc(doc), old);
   const thenById = new Map(old.entities.map((e) => [e.id, e]));
   const r = roots(doc);
+  const ok = only ?? (() => true);
   doc.transact(() => {
-    deleteEntities(doc, diff.added.map((a) => a.id), options);
+    deleteEntities(doc, diff.added.map((a) => a.id).filter(ok), options);
     deleteBrushes(
       doc,
-      diff.changed.flatMap((c) => c.addedPrimitiveIds),
+      diff.changed.flatMap((c) => c.addedPrimitiveIds).filter(ok),
       options,
     );
-    restoreEntities(doc, diff.removed, options);
+    restoreEntities(doc, diff.removed.filter((e) => ok(e.id)), options);
     for (const c of diff.changed) {
-      putPrimitives(r, c.id, [...c.removedPrimitives, ...c.changedPrimitives]);
+      putPrimitives(r, c.id, [...c.removedPrimitives, ...c.changedPrimitives].filter((p) => ok(p.id)));
       const before = thenById.get(c.id);
-      if (c.propsChanged && before) putProperties(r, before);
+      if (c.propsChanged && before && ok(c.id)) putProperties(r, before);
     }
   }, origin(options));
   return diff;
 }
+
+// ---- who changed what ---------------------------------------------------------------------------
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- reads Yjs internals (items and their ids) */
+function collectWriters(type: any, since: Map<number, number>, out: Set<number>): void {
+  const visit = (item: any): void => {
+    if (!item || item.deleted) return;
+    const { client, clock } = item.id as { client: number; clock: number };
+    if (clock >= (since.get(client) ?? 0)) out.add(client);
+    const nested = item.content?.type;
+    if (nested instanceof Y.AbstractType) collectWriters(nested, since, out);
+  };
+  if (type._map) for (const item of (type._map as Map<string, unknown>).values()) visit(item);
+  for (let n = type._start; n; n = n.right) visit(n);
+}
+
+/**
+ * For every entity and brush, the Yjs client ids that wrote any part of its
+ * current state after the given state vector (from a checkpoint). Entities
+ * count their properties and brush list; brushes count their geometry and faces.
+ */
+export function writersSince(doc: Y.Doc, stateVector: Uint8Array): Map<string, Set<number>> {
+  const since = Y.decodeStateVector(stateVector);
+  const r = roots(doc);
+  const out = new Map<string, Set<number>>();
+  const add = (root: any, id: string): void => {
+    const set = new Set<number>();
+    const item = (root._map as Map<string, any>).get(id);
+    if (item && !item.deleted && item.id.clock >= (since.get(item.id.client) ?? 0)) set.add(item.id.client);
+    const value = root.get(id);
+    if (value instanceof Y.AbstractType) collectWriters(value, since, set);
+    if (set.size) out.set(id, set);
+  };
+  for (const id of r.primitives.keys()) add(r.primitives, id);
+  for (const id of r.entities.keys()) add(r.entities, id);
+  return out;
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */

@@ -4,6 +4,7 @@ import {
   insertObjects,
   isEmptyDiff,
   restoreAll,
+  writersSince,
   setTextureEntry,
   type HistoryDiff,
 } from "@gullymop/doc";
@@ -943,7 +944,14 @@ export async function openReview(id: string): Promise<void> {
   if (!session) return;
   try {
     const data = await session.getCheckpoint(id);
-    S.reviewing.value = { info: data.checkpoint, map: data.map, textures: data.textures };
+    S.reviewing.value = {
+      info: data.checkpoint,
+      map: data.map,
+      textures: data.textures,
+      ...(data.stateVector ? { stateVector: data.stateVector } : {}),
+      authors: data.authors ?? {},
+      deleted: data.deleted ?? [],
+    };
   } catch (e) {
     S.notify("error", errorText(e));
   }
@@ -961,6 +969,42 @@ export function reviewDiff(): HistoryDiff | undefined {
 }
 
 export { isEmptyDiff };
+
+/**
+ * Who made the changes since the checkpoint under review: each person with
+ * the ids (entities and brushes) whose current state they wrote, or that
+ * they deleted. Empty for checkpoints saved before this was recorded.
+ */
+export function reviewAuthors(diff: HistoryDiff): Array<{ name: string; ids: Set<string> }> {
+  const r = S.reviewing.value;
+  const session = S.session.value;
+  if (!r?.stateVector || !session) return [];
+  const sv = Uint8Array.from(atob(r.stateVector), (c) => c.charCodeAt(0));
+  const writers = writersSince(session.doc, sv);
+  const nameOf = (client: number): string => r.authors[`c${client}`] ?? (client === session.doc.clientID ? S.userName.value || "You" : "Someone");
+  const byName = new Map<string, Set<string>>();
+  const credit = (name: string, id: string): void => {
+    const set = byName.get(name) ?? new Set<string>();
+    set.add(id);
+    byName.set(name, set);
+  };
+  const changedIds: string[] = [
+    ...diff.added.map((a) => a.id),
+    ...diff.changed.flatMap((c) => [...c.addedPrimitiveIds, ...c.changedPrimitives.map((p) => p.id), ...(c.propsChanged ? [c.id] : [])]),
+  ];
+  for (const id of changedIds) for (const client of writers.get(id) ?? []) credit(nameOf(client), id);
+  const deletedBy = new Map(r.deleted.filter((d) => d.at >= r.info.at).map((d) => [d.id, d.by]));
+  const removedIds = [...diff.removed.map((e) => e.id), ...diff.changed.flatMap((c) => c.removedPrimitives.map((p) => p.id))];
+  for (const id of removedIds) credit(deletedBy.get(id) ?? "Someone", id);
+  return [...byName].map(([name, ids]) => ({ name, ids })).sort((a, b) => b.ids.size - a.ids.size || a.name.localeCompare(b.name));
+}
+
+/** Puts back only what one person changed since the checkpoint under review (one undo step). */
+export function revertPerson(ids: Set<string>): void {
+  const r = S.reviewing.value;
+  if (!r) return;
+  restoring((doc) => restoreAll(doc, r.map, undefined, (id) => ids.has(id)));
+}
 
 function boundsOfSegments(segments: Float32Array): Bounds | null {
   if (segments.length < 3) return null;

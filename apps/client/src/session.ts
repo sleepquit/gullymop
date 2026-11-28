@@ -260,7 +260,14 @@ export class Session {
     ).checkpoint;
   }
 
-  getCheckpoint(id: string): Promise<{ checkpoint: CheckpointSummary; map: MapDoc; textures: Record<string, TextureEntry> }> {
+  getCheckpoint(id: string): Promise<{
+    checkpoint: CheckpointSummary;
+    map: MapDoc;
+    textures: Record<string, TextureEntry>;
+    stateVector?: string;
+    authors?: Record<string, string>;
+    deleted?: Array<{ id: string; by: string; at: number }>;
+  }> {
     return authed("GET", `/api/rooms/${this.roomId}/checkpoints/${id}`, this.ticket);
   }
 

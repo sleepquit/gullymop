@@ -28,6 +28,12 @@ export interface Reviewing {
   info: CheckpointSummary;
   map: MapDoc;
   textures: Record<string, { hash: string; ext: string; bytes: number; by: string; at: number }>;
+  /** Yjs state vector when it was saved (base64); missing on old checkpoints. */
+  stateVector?: string;
+  /** Names behind Yjs client ids ("c" + id). */
+  authors: Record<string, string>;
+  /** Recent deletions, with who made them. */
+  deleted: Array<{ id: string; by: string; at: number }>;
 }
 
 const stored = <T,>(key: string, fallback: T): T => {

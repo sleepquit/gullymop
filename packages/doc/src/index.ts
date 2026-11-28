@@ -44,6 +44,7 @@ export {
   diffAgainst,
   isEmptyDiff,
   restoreAll,
+  writersSince,
   restoreEntities,
   restorePrimitives,
   restoreProperties,

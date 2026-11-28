@@ -236,7 +236,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       const data = manager.readCheckpoint(room, cpId);
       const info = room.meta.checkpoints?.find((c) => c.id === cpId);
       if (!data || !info) throw new RoomError(404, "No such checkpoint.");
-      return sendJson(res, 200, { checkpoint: strip(info), ...data });
+      return sendJson(res, 200, { checkpoint: strip(info), ...data, authors: room.meta.authors ?? {}, deleted: room.meta.recentlyDeleted?.map(({ id, by, at }) => ({ id, by, at })) ?? [] });
     }
     if (ticket.role !== "editor") throw new RoomError(403, "Spectators cannot change history.");
     if (!checkpointLimiter.take(ticket.clientId)) throw new RoomError(429, "Too many checkpoint changes. Wait a moment.");
