@@ -13,7 +13,7 @@ export interface RoomSummary {
   lastActivity: number;
   expiresAt: number | null;
   pinned: boolean;
-  publicMap: { license: string; author: string; featured?: boolean } | null;
+  publicMap: { license: string; author: string; featured?: boolean; tags?: string[] } | null;
   /** The map reached the size limit: nobody can edit. */
   full?: boolean;
   /** Someone changed the map since anyone last downloaded it. */
@@ -180,6 +180,7 @@ export interface PublicMapSummary {
   thumb: string | null;
   /** Chosen by an admin: listed first. */
   featured?: boolean;
+  tags?: string[];
 }
 
 export const setPublicThumbnail = (roomId: string, ownerKey: string | undefined, picture: Blob): Promise<{ room: RoomSummary }> =>
@@ -210,6 +211,6 @@ export async function fetchPublicTexture(id: string, hash: string): Promise<Blob
 export const setPublicMap = (
   roomId: string,
   ownerKey: string | undefined,
-  body: { enabled: boolean; license?: string; author?: string },
+  body: { enabled: boolean; license?: string; author?: string; tags?: string[] },
 ): Promise<{ room: RoomSummary }> =>
   call("PUT", `/api/rooms/${roomId}/public`, body, { ...(ownerKey ? { "X-Owner-Key": ownerKey } : {}), ...ADMIN });

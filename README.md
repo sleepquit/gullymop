@@ -285,10 +285,11 @@ they need.
 ### Public maps
 
 A room's creator can use **Public map** in the Room tab, tick *List this map
-in Public maps*, pick a license and a credit line, and save. The map then
+in Public maps*, pick a license, a credit line and up to five tags, and save. The map then
 appears in the lobby's *Public maps* list, where anyone can **View** it (read
 only, with its textures), **Download .map** if the license allows, or join the
-room. The listing follows the live map and disappears when the room expires or
+room. The list can be searched, sorted and filtered by tag; maps an admin
+features come first. The listing follows the live map and disappears when the room expires or
 is deleted (persisted rooms stay). It is off by default, and the default
 license choice is *View only (no download)*. Licenses: view only, CC0, CC BY,
 CC BY-SA, CC BY-NC, CC BY-NC-SA (4.0). Downloaded files start with `//` comment

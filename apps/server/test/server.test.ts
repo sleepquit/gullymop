@@ -1155,7 +1155,7 @@ describe("public maps", () => {
     expect((await publish(room.id, ownerKey, { license: "cc-by" })).status).toBe(400);
     const done = await publish(room.id, ownerKey, ok);
     expect(done.status).toBe(200);
-    expect(done.body.room.publicMap).toEqual({ license: "cc-by", author: "Casey", featured: false });
+    expect(done.body.room.publicMap).toEqual({ license: "cc-by", author: "Casey", featured: false, tags: [] });
   });
 
   it("lists published maps with counts, and hides the room again when unpublished", async () => {
@@ -1245,6 +1245,14 @@ describe("public maps", () => {
     expect((await api("GET", "/api/public")).body.maps.map((m: any) => m.name).sort()).toEqual(["Goes", "Stays"]);
     await api("DELETE", `/api/rooms/${b.room.id}`, undefined, owner(b.ownerKey));
     expect((await api("GET", "/api/public")).body.maps.map((m: any) => m.name)).toEqual(["Stays"]);
+  });
+
+  it("keeps tidy tags the owner gives a public map", async () => {
+    const { room, ownerKey } = await createRoom({ name: "Tagged" });
+    await publish(room.id, ownerKey, { enabled: true, license: "cc0", tags: ["  Speed Run!! ", "dm", "DM", 7, "a".repeat(40), "x", "y", "z", "extra"] });
+    const [m] = (await api("GET", "/api/public")).body.maps;
+    expect(m.tags).toEqual(["speed run", "dm", "a".repeat(24), "x", "y"]);
+    expect((await api("GET", `/api/rooms/${room.id}`)).body.room.publicMap.tags).toEqual(m.tags);
   });
 
   it("lists maps an admin features first", async () => {

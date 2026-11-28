@@ -1186,14 +1186,14 @@ export async function updatePublicPicture(quiet = false): Promise<void> {
   }
 }
 
-export async function savePublicMap(on: boolean, license: string, author: string): Promise<void> {
+export async function savePublicMap(on: boolean, license: string, author: string, tags: string[] = []): Promise<void> {
   const session = S.session.value;
   if (!session) return;
   try {
     session.room = (
       await setPublicMap(session.roomId, ownerKeyFor(session.roomId), {
         enabled: on,
-        ...(on ? { license, author: author.trim() } : {}),
+        ...(on ? { license, author: author.trim(), tags } : {}),
       })
     ).room;
     S.roomInfo.value = session.room;

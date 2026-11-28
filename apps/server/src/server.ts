@@ -8,7 +8,7 @@ import { setTextureEntry, textureManifest, toMapDoc } from "@gullymop/doc";
 import { serializeMap } from "@gullymop/mapcore";
 import { CONTENT_TYPES, imageSize, sniffImage, stripMetadata, validTextureName, type ImageExt } from "./blobs";
 import type { ServerConfig } from "./config";
-import { RoomError, RoomManager, cleanName, type CheckpointInfo } from "./rooms";
+import { RoomError, RoomManager, cleanName, cleanTags, type CheckpointInfo } from "./rooms";
 import { AdminStore } from "./admins";
 import { LICENSES, licenseById } from "./licenses";
 import { RateLimiter, signAdminToken, signTicket, verifyAdminToken, verifyTicket, type Role } from "./security";
@@ -580,7 +580,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         } else {
           const license = licenseById(body["license"]);
           if (!license) throw new RoomError(400, "Choose a license for the public map.");
-          manager.setPublic(room, { license: license.id, author: cleanName(body["author"], "", 40) });
+          const tags = cleanTags(body["tags"]).filter((t) => !blocked(t));
+          manager.setPublic(room, { license: license.id, author: cleanName(body["author"], "", 40), tags });
         }
         return sendJson(res, 200, { room: manager.summary(room) });
       }

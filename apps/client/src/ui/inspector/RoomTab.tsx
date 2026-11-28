@@ -467,11 +467,13 @@ function PublicMap(): JSX.Element | null {
   const [on, setOn] = useState(pub !== null);
   const [license, setLicense] = useState(pub?.license ?? "view-only");
   const [author, setAuthor] = useState(pub?.author ?? session.user.name);
+  const [tags, setTags] = useState((pub?.tags ?? []).join(", "));
   useEffect(() => {
     setOn(pub !== null);
     setLicense(pub?.license ?? "view-only");
     setAuthor(pub?.author ?? session.user.name);
-  }, [session.roomId, pub?.license, pub?.author, pub !== null]);
+    setTags((pub?.tags ?? []).join(", "));
+  }, [session.roomId, pub?.license, pub?.author, pub !== null, (pub?.tags ?? []).join(",")]);
   const current = S.licenses.value.find((l) => l.id === pub?.license);
   if (!mayChange) {
     return pub ? (
@@ -501,8 +503,12 @@ function PublicMap(): JSX.Element | null {
         <span style={{ width: "56px" }}>Credit</span>
         <input class="field" style={{ flex: 1 }} maxLength={40} value={author} disabled={!on} onInput={(e) => setAuthor((e.currentTarget as HTMLInputElement).value)} />
       </label>
+      <label class="row" title="Up to five short words that help people find the map, separated by commas (deathmatch, speedrun, medieval…)">
+        <span style={{ width: "56px" }}>Tags</span>
+        <input class="field" style={{ flex: 1 }} maxLength={140} placeholder="deathmatch, medieval" value={tags} disabled={!on} onInput={(e) => setTags((e.currentTarget as HTMLInputElement).value)} />
+      </label>
       <div class="row">
-        <button type="button" class="btn primary" onClick={() => void C.savePublicMap(on, license, author)}>
+        <button type="button" class="btn primary" onClick={() => void C.savePublicMap(on, license, author, tags.split(",").map((t) => t.trim()).filter(Boolean))}>
           Save
         </button>
         {pub ? (

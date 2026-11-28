@@ -176,7 +176,7 @@ export interface RoomSummary {
   /** Persisted by an admin: never expires. */
   pinned: boolean;
   /** Present when the map is listed in public maps. */
-  publicMap: { license: string; author: string; featured: boolean } | null;
+  publicMap: { license: string; author: string; featured: boolean; tags: string[] } | null;
   /** The map reached the size limit: nobody can edit. */
   full: boolean;
   /** Someone changed the map since anyone last downloaded it. */
@@ -325,6 +325,23 @@ export interface PublicInfo {
   thumb?: string;
   /** Chosen by an admin: listed first, with a badge. */
   featured?: boolean;
+  /** Short lower-case words the owner picked, for finding maps (at most MAX_TAGS). */
+  tags?: string[];
+}
+
+export const MAX_TAGS = 5;
+
+/** Owner-supplied tags, tidied: lower case, letters, digits, spaces and dashes, 24 characters, no repeats. */
+export function cleanTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const t of raw) {
+    if (typeof t !== "string") continue;
+    const tag = t.toLowerCase().replace(/[^a-z0-9 -]+/g, "").replace(/\s+/g, " ").trim().slice(0, 24);
+    if (tag && !out.includes(tag)) out.push(tag);
+    if (out.length >= MAX_TAGS) break;
+  }
+  return out;
 }
 
 export interface PublicMapSummary {
@@ -345,6 +362,7 @@ export interface PublicMapSummary {
   publishedAt: number;
   thumb: string | null;
   featured: boolean;
+  tags: string[];
 }
 
 export function cleanName(raw: unknown, fallback: string, max = 60): string {
@@ -605,7 +623,9 @@ export class RoomManager {
       pinned: meta.pinned,
       full: meta.full === true,
       undownloaded: (meta.editedAt ?? 0) > (meta.downloadedAt ?? 0),
-      publicMap: meta.publicMap ? { license: meta.publicMap.license, author: meta.publicMap.author, featured: meta.publicMap.featured === true } : null,
+      publicMap: meta.publicMap
+        ? { license: meta.publicMap.license, author: meta.publicMap.author, featured: meta.publicMap.featured === true, tags: meta.publicMap.tags ?? [] }
+        : null,
       expiresAt: meta.pinned ? null : meta.lastActivity + this.config.idleDays * 86_400_000,
     };
   }
@@ -804,7 +824,7 @@ export class RoomManager {
   }
 
   /** Lists or unlists the room's map in public maps. */
-  setPublic(room: Room, info: { license: string; author: string } | null): void {
+  setPublic(room: Room, info: { license: string; author: string; tags?: string[] } | null): void {
     if (info) {
       const old = room.meta.publicMap;
       room.meta.publicMap = {
@@ -813,6 +833,7 @@ export class RoomManager {
         publishedAt: old?.publishedAt ?? Date.now(),
         ...(old?.thumb ? { thumb: old.thumb } : {}),
         ...(old?.featured ? { featured: true } : {}),
+        ...(info.tags?.length ? { tags: info.tags } : {}),
       };
     } else {
       delete room.meta.publicMap;
@@ -842,6 +863,7 @@ export class RoomManager {
       publishedAt: pub.publishedAt,
       thumb: pub.thumb ?? null,
       featured: pub.featured === true,
+      tags: pub.tags ?? [],
     };
   }
 

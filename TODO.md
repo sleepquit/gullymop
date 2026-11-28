@@ -40,7 +40,8 @@ a checkpoint timeline, a "not downloaded" warning on rooms that expire soon.
 
 ## Public maps
 
-Done: admins can feature public maps (listed first, with a badge). Idea: tags.
+Done: admins can feature public maps (listed first, with a badge); owners
+can tag them (up to five), and the list can be filtered by tag.
 
 ## Performance
 

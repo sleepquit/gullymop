@@ -1424,3 +1424,13 @@ select.field {
   background: #23272a;
   box-shadow: var(--sunken-thin);
 }
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.badge-pill.tag {
+  font-family: var(--mono, monospace);
+}

@@ -155,13 +155,19 @@ function PublicList(): JSX.Element {
   const maps = S.publicMaps.value;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"recent" | "new" | "name" | "size">("recent");
+  const [tag, setTag] = useState("");
   if (!maps) return <div class="room-empty">Loading…</div>;
   if (maps.length === 0) return <div class="room-empty">No public maps yet.</div>;
   const q = query.trim().toLowerCase();
+  const allTags = [...new Set(maps.flatMap((m) => m.tags ?? []))].sort();
   const shown = maps
-    .filter((m) => !q || m.name.toLowerCase().includes(q) || m.author.toLowerCase().includes(q))
-    .sort((a, b) =>
-      sort === "name" ? a.name.localeCompare(b.name) : sort === "size" ? b.brushes - a.brushes : sort === "new" ? b.publishedAt - a.publishedAt : b.lastActivity - a.lastActivity,
+    .filter((m) => !q || m.name.toLowerCase().includes(q) || m.author.toLowerCase().includes(q) || (m.tags ?? []).some((t) => t.includes(q)))
+    .filter((m) => !tag || (m.tags ?? []).includes(tag))
+    .sort(
+      (a, b) =>
+        // Featured maps stay on top whatever the order.
+        Number(b.featured ?? false) - Number(a.featured ?? false) ||
+        (sort === "name" ? a.name.localeCompare(b.name) : sort === "size" ? b.brushes - a.brushes : sort === "new" ? b.publishedAt - a.publishedAt : b.lastActivity - a.lastActivity),
     );
   return (
     <>
@@ -173,6 +179,14 @@ function PublicList(): JSX.Element {
           <option value="name">Name</option>
           <option value="size">Biggest</option>
         </select>
+        {allTags.length > 0 ? (
+          <select class="field" value={tag} onChange={(e) => setTag((e.currentTarget as HTMLSelectElement).value)} aria-label="Show maps with this tag">
+            <option value="">All tags</option>
+            {allTags.map((t) => (
+              <option value={t}>{t}</option>
+            ))}
+          </select>
+        ) : null}
       </div>
       {shown.length === 0 ? <div class="room-empty">No public maps match.</div> : null}
       <ul class="room-cards">
@@ -203,6 +217,13 @@ function PublicCard(props: { map: PublicMapSummary }): JSX.Element {
         <span class="badge-pill">{license?.label ?? m.license}</span>
       </div>
       <span class="meta">{meta.join(" · ")}</span>
+      {m.tags?.length ? (
+        <div class="tag-row">
+          {m.tags.map((t) => (
+            <span class="badge-pill tag">{t}</span>
+          ))}
+        </div>
+      ) : null}
       <div class="row">
         <button type="button" class="btn primary small" title="Look around the map right now, read only" onClick={() => void C.viewPublicMap(m.id)}>
           View
