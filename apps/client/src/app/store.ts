@@ -113,6 +113,10 @@ export const maximized = signal<PaneKind | null>(null);
 export const focusedPane = signal<PaneKind>("3d");
 export const showTextures = signal<boolean>(stored("showTextures", true));
 export const showFaces = signal<boolean>(stored("showFaces", true));
+/** A loaded point file (leak trace) and the point the camera was last moved to. */
+export const pointFile = signal<{ name: string; points: [number, number, number][]; index: number } | null>(null);
+/** A loaded portal file. */
+export const portalFile = signal<{ name: string; polygons: [number, number, number][][] } | null>(null);
 export type LinkDisplay = "all" | "selected" | "none";
 /** Entity link lines: every link, only those connected to the selection, or none. */
 export const linkDisplay = signal<LinkDisplay>(stored("linkDisplay", "selected"));

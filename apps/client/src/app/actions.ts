@@ -4,6 +4,7 @@ import * as C from "./controller";
 import * as E from "./edit";
 import * as F from "./faces";
 import * as L from "./links";
+import * as Lk from "./leaks";
 import * as O from "./organize";
 import * as Sh from "./shape";
 import * as S from "./store";
@@ -167,6 +168,11 @@ const list: Action[] = [
   { id: "select.tall", label: "Select Tall", keys: ["Ctrl+Shift+E"], run: (p) => O.selectByBrushes("tall", p), enabled: hasSelection, hint: "In a 2D view: everything inside the selection's outline, at any depth" },
 
   // View
+  { id: "file.loadLeak", label: "Load Point or Portal File…", run: () => ui.openFiles(), enabled: hasDoc, hint: ".pts or .lin (leak trace), .prt (portals)" },
+  { id: "file.unloadPoints", label: "Unload Point File", run: () => Lk.unloadPointFile(), enabled: () => S.pointFile.value !== null },
+  { id: "file.unloadPortals", label: "Unload Portal File", run: () => Lk.unloadPortalFile(), enabled: () => S.portalFile.value !== null },
+  { id: "view.pointNext", label: "Move Camera to Next Point", keys: ["Ctrl+Alt+."], run: () => Lk.stepPoint(1), enabled: () => S.pointFile.value !== null },
+  { id: "view.pointPrev", label: "Move Camera to Previous Point", keys: ["Ctrl+Alt+,"], run: () => Lk.stepPoint(-1), enabled: () => S.pointFile.value !== null },
   { id: "view.moveCamera", label: "Move Camera To…", run: () => E.promptMoveCamera() },
   { id: "select.lines", label: "Select by Line Number…", run: () => E.promptSelectLines() },
   { id: "view.showGrid", label: "Show Grid", keys: ["0"], run: () => E.toggleShowGrid(), checked: () => S.showGrid.value },
@@ -332,7 +338,7 @@ export function showInfoTab(tab: S.InfoTab): void {
 export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
   {
     title: "File",
-    items: ["file.openFolder", "file.openFiles", "file.demo", "-", "file.download", "file.startRoom", "-", "file.preferences", "-", "file.lobby"],
+    items: ["file.openFolder", "file.openFiles", "file.demo", "-", "file.download", "file.startRoom", "-", "file.loadLeak", "file.unloadPoints", "file.unloadPortals", "-", "file.preferences", "-", "file.lobby"],
   },
   {
     title: "Edit",
@@ -368,7 +374,7 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
         title: "Grid",
         items: ["view.showGrid", "view.snap", "-", "view.gridUp", "view.gridDown", "-", ...GRID_SIZES.map((g) => `view.grid.${g}`)],
       },
-      { title: "Camera", items: ["view.focus", "view.frameAll", "view.moveCamera"] },
+      { title: "Camera", items: ["view.focus", "view.frameAll", "view.moveCamera", "-", "view.pointNext", "view.pointPrev"] },
       { title: "Layout", items: ["view.layout.1", "view.layout.2", "view.layout.3", "view.layout.4"] },
       "view.cycle",
       "view.maximize",

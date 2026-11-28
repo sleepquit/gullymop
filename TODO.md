@@ -21,7 +21,9 @@ camera and selection controls, drawing, moving, extrusion, flip and 90°
 turns, Brush, Clip, Vertex, Edge, Face, Rotate, Scale and Shear tools, CSG,
 face selection and texture alignment, layers, groups, hide/isolate, select
 touching/inside/tall, replace texture, smart flags and color editors,
-context menu, paste at the mouse.
+context menu, paste at the mouse, undo restoring the selection, entity
+link lines, selection dimensions in 2D, select by line number, move camera
+to, point and portal files.
 
 Still to do, roughly in order of how much TrenchBroom users will miss them:
 
@@ -32,12 +34,9 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 - Standard-format texture lock for rotation, scale and shear (Valve is exact;
   Standard faces keep their alignment numbers, so the texture slides).
 - Linked groups; group bounds drawn in 2D; renaming groups from the Map tab.
-- Select by line number; Move Camera to…; camera bookmarks (. and ,).
-- Point files and portal files (leak tracing); entity links (target and
-  targetname lines); model display for point entities; map bounds.
-- Undo restores the previous selection (today undoing a CSG or hollow leaves
-  nothing selected).
-- Selection spikes and dimensions overlay in 3D, compass, move trace line.
+- Camera bookmarks.
+- Model display for point entities; map bounds.
+- Selection spikes and dimensions in 3D, compass, move trace line.
 - Touch and pen input.
 
 ## Collaboration and history

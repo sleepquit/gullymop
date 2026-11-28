@@ -1243,6 +1243,17 @@ export class MapViewer {
     this.center2d = [...pos];
   }
 
+  /** Turns the 3D camera to look at `target`. */
+  lookToward(target: Vec3): void {
+    const p = this.camera3d.position;
+    const d = new THREE.Vector3(target[0] - p.x, target[1] - p.y, target[2] - p.z);
+    if (d.lengthSq() < 1e-6) return;
+    d.normalize();
+    this.yaw = Math.atan2(d.y, d.x);
+    this.pitch = Math.asin(Math.max(-1, Math.min(1, d.z)));
+    this.applyLook();
+  }
+
   /** Brings `bounds` into view: the 3D camera keeps its direction; the 2D views center on it. */
   focusOn(bounds: Bounds | Vec3): void {
     this.invalidate();

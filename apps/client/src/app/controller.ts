@@ -34,6 +34,7 @@ import { createDemoMap } from "../demo";
 import { buildScene, collectTextureNames } from "../meshbuild";
 import { emptySelection, expandSelection, outlineFor, pruneSelection, type Selection } from "../selection";
 import { Session, type ChatMessage } from "../session";
+import { isLeakFile, loadLeakFile } from "./leaks";
 import { TextureLibrary } from "../textures";
 import { MapViewer, SELECTION_COLOR } from "../viewer";
 import { VirtualFs, basename, dirname, entriesFromDataTransfer, joinPath, type VFile } from "../vfs";
@@ -288,6 +289,10 @@ export function queueRebuild(): void {
 
 /** Loads files or folders picked or dropped by the user. */
 export async function addEntries(entries: VFile[]): Promise<void> {
+  // Point and portal files are drawn over the map rather than added to the game files.
+  const leaks = entries.filter((e) => isLeakFile(e.path));
+  for (const e of leaks) await loadLeakFile(e.file);
+  entries = entries.filter((e) => !isLeakFile(e.path));
   if (entries.length === 0) return;
   const had = new Set(vfs.find(/\.map$/i).map((p) => p.toLowerCase()));
   vfs.add(entries);

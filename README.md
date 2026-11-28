@@ -178,6 +178,15 @@ volume. Esc cancels a drag, then the tool, then the selection.
   double click opens it to work inside, double click outside closes it.
   *View › Hide / Isolate / Show All* (Ctrl+Alt+I, Ctrl+I, Ctrl+Shift+I) are
   just for you too.
+- *Finding things:* the 2D views label the selection's size; *View › Entity
+  Links* draws target → targetname lines (all, connected to the selection, or
+  none); *Select › Select by Line Number* uses the lines of the downloaded
+  `.map`; *View › Camera › Move Camera To* takes a position. Undo and redo bring
+  back the selection that went with the step.
+- *Leaks:* open a `.pts` or `.lin` (or drop it on the window) to draw the leak
+  trace and stand at its start; *View › Camera › Next/Previous Point*
+  (Ctrl+Alt+. and Ctrl+Alt+,) walks along it. A `.prt` draws the portals.
+  Unload either from the File menu.
 
 Browsers keep Ctrl+T and Ctrl+Page Up/Down for their own tabs, so those
 commands also have Alt+T and Ctrl+Alt+Page Up/Down; in full screen (the
