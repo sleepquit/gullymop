@@ -175,13 +175,9 @@ function uniqueStrings(values: string[]): string[] {
   return [...new Set(values)];
 }
 
-export function readEntity(r: Roots, id: string, format: MapFormat): Entity | undefined {
-  const em = r.entities.get(id);
-  if (!em) return undefined;
+function readProperties(em: Y.Map<unknown>): Entity["properties"] {
   const props = em.get("props") as Y.Map<string> | undefined;
   const propOrder = em.get("propOrder") as Y.Array<string> | undefined;
-  const primIds = em.get("primitives") as Y.Array<string> | undefined;
-
   const properties: Entity["properties"] = [];
   if (props) {
     // Keys in recorded order first, then any that raced in without an order entry.
@@ -191,7 +187,14 @@ export function readEntity(r: Roots, id: string, format: MapFormat): Entity | un
       if (v !== undefined) properties.push([k, v]);
     }
   }
+  return properties;
+}
 
+export function readEntity(r: Roots, id: string, format: MapFormat): Entity | undefined {
+  const em = r.entities.get(id);
+  if (!em) return undefined;
+  const properties = readProperties(em);
+  const primIds = em.get("primitives") as Y.Array<string> | undefined;
   const primitives: Primitive[] = [];
   for (const pid of uniqueStrings(primIds?.toArray() ?? [])) {
     const pm = r.primitives.get(pid);
@@ -216,4 +219,78 @@ export function toMapDoc(doc: Y.Doc): MapDoc {
   const header = r.meta.get("formatHeader");
   if (typeof header === "string") result.formatHeader = header;
   return result;
+}
+
+function deepFreeze<T>(o: T): T {
+  if (o && typeof o === "object" && !Object.isFrozen(o)) {
+    Object.freeze(o);
+    for (const v of Object.values(o as Record<string, unknown>)) deepFreeze(v);
+  }
+  return o;
+}
+
+/**
+ * Reads the shared document as a plain map, re-reading only the primitives
+ * that changed since the last read; unchanged primitives are the very same
+ * (frozen) objects, so later stages can cache work per primitive.
+ */
+export class MapDocReader {
+  private cache = new Map<string, { source: Y.Map<unknown>; prim: Primitive }>();
+  private dirty = new Set<string>();
+  private format: MapFormat | null = null;
+  private stop: () => void;
+
+  constructor(private doc: Y.Doc) {
+    const prims = roots(doc).primitives;
+    const onChange = (events: Array<Y.YEvent<any>>): void => {
+      for (const e of events) {
+        if (e.target === prims) for (const k of (e as Y.YMapEvent<unknown>).keysChanged) this.dirty.add(k);
+        else if (typeof e.path[0] === "string") this.dirty.add(e.path[0]);
+      }
+    };
+    prims.observeDeep(onChange);
+    this.stop = () => prims.unobserveDeep(onChange);
+  }
+
+  read(): MapDoc {
+    const r = roots(this.doc);
+    const format = docFormat(this.doc);
+    if (format !== this.format) {
+      this.cache.clear();
+      this.format = format;
+    }
+    for (const id of this.dirty) this.cache.delete(id);
+    this.dirty.clear();
+    const primitive = (pid: string): Primitive | undefined => {
+      const pm = r.primitives.get(pid);
+      if (!pm) return undefined;
+      const hit = this.cache.get(pid);
+      if (hit && hit.source === pm) return hit.prim;
+      const prim = readPrimitive(pm, pid, format);
+      if (prim) this.cache.set(pid, { source: pm, prim: deepFreeze(prim) });
+      return prim;
+    };
+    const entities: Entity[] = [];
+    for (const id of uniqueStrings(r.entityOrder.toArray())) {
+      const em = r.entities.get(id);
+      if (!em) continue;
+      const primIds = em.get("primitives") as Y.Array<string> | undefined;
+      const prims: Primitive[] = [];
+      for (const pid of uniqueStrings(primIds?.toArray() ?? [])) {
+        const p = primitive(pid);
+        if (p) prims.push(p);
+      }
+      entities.push({ id, properties: readProperties(em), primitives: prims });
+    }
+    const result: MapDoc = { format, entities };
+    const game = r.meta.get("game");
+    if (typeof game === "string") result.game = game;
+    const header = r.meta.get("formatHeader");
+    if (typeof header === "string") result.formatHeader = header;
+    return result;
+  }
+
+  destroy(): void {
+    this.stop();
+  }
 }

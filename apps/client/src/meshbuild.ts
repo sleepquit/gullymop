@@ -183,7 +183,7 @@ export function buildScene(input: BuildInput): BuiltScene {
       }
       stats.brushes++;
       stats.faces += prim.faces.length;
-      const geometry = computeBrushGeometry(prim);
+      const { geometry, edgeList } = brushWork(prim);
 
       geometry.faces.forEach((fg, faceIndex) => {
         const face = prim.faces[faceIndex]!;
@@ -225,24 +225,9 @@ export function buildScene(input: BuildInput): BuiltScene {
       }
       if (brushBounds) objectBounds.set(prim.id, brushBounds);
 
-      // Each edge is shared by two faces; keep it once.
       let edges = edgeAcc.get(layerId);
       if (!edges) edgeAcc.set(layerId, (edges = []));
-      const seen = new Set<string>();
-      for (const fg of geometry.faces) {
-        const n = fg.vertices.length;
-        if (n < 2 || fg.vertices.some((v) => Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) > DRAW_LIMIT)) continue;
-        for (let i = 0; i < n; i++) {
-          const a = fg.vertices[i]!;
-          const b = fg.vertices[(i + 1) % n]!;
-          const ka = a.map((x) => x.toFixed(3)).join(",");
-          const kb = b.map((x) => x.toFixed(3)).join(",");
-          const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          edges.push(a[0], a[1], a[2], b[0], b[1], b[2]);
-        }
-      }
+      for (let i = 0; i < edgeList.length; i++) edges.push(edgeList[i]!);
 
       if (!geometry.valid) {
         stats.invalidBrushes++;
@@ -311,4 +296,37 @@ export function buildScene(input: BuildInput): BuiltScene {
   for (const [layerId, list] of edgeAcc) edges.set(layerId, new Float32Array(list));
 
   return { layers, batches, points, problems, bounds, entityBounds, objectBounds, edges, layerOf, stats };
+}
+
+/**
+ * Geometry and outline of a brush, cached per brush object: the map reader
+ * hands back the same (frozen) object for brushes that did not change, so
+ * a rebuild after an edit only works out the brushes that did.
+ */
+const brushCache = new WeakMap<object, { geometry: ReturnType<typeof computeBrushGeometry>; edgeList: number[] }>();
+function brushWork(prim: Parameters<typeof computeBrushGeometry>[0]): { geometry: ReturnType<typeof computeBrushGeometry>; edgeList: number[] } {
+  const hit = brushCache.get(prim);
+  if (hit) return hit;
+  const geometry = computeBrushGeometry(prim);
+  // Each edge is shared by two faces; keep it once.
+  const edgeList: number[] = [];
+  const seen = new Set<string>();
+  for (const fg of geometry.faces) {
+    const n = fg.vertices.length;
+    if (n < 2 || fg.vertices.some((v) => Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) > DRAW_LIMIT)) continue;
+    for (let i = 0; i < n; i++) {
+      const a = fg.vertices[i]!;
+      const b = fg.vertices[(i + 1) % n]!;
+      const ka = a.map((x) => x.toFixed(3)).join(",");
+      const kb = b.map((x) => x.toFixed(3)).join(",");
+      const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edgeList.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+    }
+  }
+  const out = { geometry, edgeList };
+  // Only frozen brushes cannot change under the cache.
+  if (Object.isFrozen(prim)) brushCache.set(prim, out);
+  return out;
 }

@@ -34,5 +34,6 @@ Object.assign(window, {
     setSelection: C.setSelection,
     store: S,
     edit: E,
+    timings: C.rebuildTimings,
   },
 });

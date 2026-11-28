@@ -63,8 +63,10 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Performance
 
-- The viewer rebuilds the whole scene on each change; make it incremental.
-- Large maps: test with a few thousand brushes and several editors.
+- Edits on a 3,000-brush map rebuild in about 50 ms (software GL): reading
+  the shared map and brush geometry are cached per brush; the GPU buffers are
+  still rebuilt whole. Next: per-layer/texture batches that only change when
+  their brushes do, and a test with 10,000+ brushes and several editors.
 
 ## Format and compatibility
 

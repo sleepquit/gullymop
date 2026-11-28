@@ -4,6 +4,7 @@ import * as Y from "yjs";
 import { describe, expect, it } from "vitest";
 import { classname, getProperty, parseMap, serializeMap, type Brush, type MapDoc } from "@gullymop/mapcore";
 import {
+  MapDocReader,
   LOCAL_ORIGIN,
   addBrush,
   addEntity,
@@ -17,6 +18,7 @@ import {
   moveEntities,
   removeProperty,
   setProperty,
+  setFaces,
   setTexture,
   toMapDoc,
 } from "../src";
@@ -451,5 +453,31 @@ describe("movePrimitives", () => {
       undo.undo();
       expect(toMapDoc(doc).entities[0]!.primitives.map((p) => p.id)).toEqual([brushId]);
     });
+  });
+});
+
+describe("MapDocReader", () => {
+  it("reads what toMapDoc reads, re-reading only changed primitives", () => {
+    const doc = new Y.Doc();
+    initDocFromMap(doc, load("valve-layers.map"));
+    const reader = new MapDocReader(doc);
+    const first = reader.read();
+    expect(first).toEqual(toMapDoc(doc));
+    const brushes = first.entities.flatMap((e) => e.primitives);
+    expect(brushes.length).toBeGreaterThan(1);
+    const [changed, ...rest] = brushes as Brush[];
+    // Unchanged reads give the same objects.
+    const again = reader.read().entities.flatMap((e) => e.primitives);
+    again.forEach((p, i) => expect(p).toBe(brushes[i]));
+    // A texture change on one face re-reads just that brush.
+    setFaces(doc, new Map([[changed!.id, new Map([[changed!.faces[0]!.id, { texture: "other" }]])]]));
+    const after = reader.read();
+    expect(after).toEqual(toMapDoc(doc));
+    const prims = after.entities.flatMap((e) => e.primitives) as Brush[];
+    expect(prims[0]).not.toBe(changed);
+    expect(prims[0]!.faces[0]!.texture).toBe("other");
+    prims.slice(1).forEach((p, i) => expect(p).toBe(rest[i]));
+    // And they are frozen, so nobody changes a shared object by accident.
+    expect(Object.isFrozen(prims[1]!)).toBe(true);
   });
 });

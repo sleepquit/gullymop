@@ -173,18 +173,29 @@ export async function refreshMap(): Promise<void> {
   if (session) firstRoomBuild = false;
 }
 
+/** How long the stages of the last rebuild took, in ms (for performance checks). */
+export const rebuildTimings: Record<string, number> = {};
+const timed = <T>(name: string, fn: () => T): T => {
+  const t = performance.now();
+  const out = fn();
+  rebuildTimings[name] = Math.round((performance.now() - t) * 10) / 10;
+  return out;
+};
+
 function applyDoc(doc: MapDoc, keepCamera: boolean): void {
   const color = parseDefaultColor(S.gameConfig.value?.entities.defaultColor);
   const previous = S.built.value;
   const previousLayers = new Set(previous?.layers.map((l) => l.id) ?? []);
   const entityDefs = S.entityDefs.value;
-  const scene = buildScene({
-    doc,
-    sizeOf: textures.sizeOf,
-    hidden: S.hiddenObjects.value,
-    ...(entityDefs ? { entityDefs } : {}),
-    ...(color ? { defaultColor: color } : {}),
-  });
+  const scene = timed("buildScene", () =>
+    buildScene({
+      doc,
+      sizeOf: textures.sizeOf,
+      hidden: S.hiddenObjects.value,
+      ...(entityDefs ? { entityDefs } : {}),
+      ...(color ? { defaultColor: color } : {}),
+    }),
+  );
   if (!keepCamera && scene.stats.opaquePrimitives > 0) {
     S.logMessage("info", `${scene.stats.opaquePrimitives} patch or brush-primitive object(s) are kept in the file but not drawn yet.`);
   }
@@ -210,9 +221,9 @@ function applyDoc(doc: MapDoc, keepCamera: boolean): void {
       S.faceSelection.value = new Set([...restore.faces].filter((k) => brushIds.has(k.split("/")[0]!)));
     }
   });
-  viewer.setContent(scene, textures, hidden, { keepCamera });
+  timed("setContent", () => viewer.setContent(scene, textures, hidden, { keepCamera }));
   viewer.setWireframe(!S.showFaces.value);
-  updateHighlights();
+  timed("highlights", () => updateHighlights());
 }
 
 /**
@@ -267,7 +278,7 @@ export function queueRebuild(): void {
         rebuildQueued = false;
         const session = S.session.value;
         if (!session.ready) continue;
-        const doc = session.mapDoc();
+        const doc = timed("mapDoc", () => session.mapDoc());
         textures.useRealTextures = S.showTextures.value;
         const names = collectTextureNames(doc);
         const { found } = await textures.load(names);

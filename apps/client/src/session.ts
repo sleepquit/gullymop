@@ -3,6 +3,7 @@ import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import {
+  MapDocReader,
   createUndoManager,
   isInitialized,
   observeTextures,
@@ -72,6 +73,7 @@ export type ConnectionState = "connecting" | "connected" | "disconnected";
 
 export class Session {
   readonly doc = new Y.Doc();
+  private reader: MapDocReader;
   readonly undo: Y.UndoManager;
   readonly role: "editor" | "spectator";
   room: RoomSummary;
@@ -99,6 +101,7 @@ export class Session {
     this.room = room;
     this.presence = { user };
     this.undo = createUndoManager(this.doc);
+    this.reader = new MapDocReader(this.doc);
 
     const base = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
     this.provider = new WebsocketProvider(base, roomId, this.doc, { params: { ticket } });
@@ -145,8 +148,9 @@ export class Session {
     return this.synced && isInitialized(this.doc);
   }
 
+  /** The map as plain objects; primitives that did not change are reused (and frozen). */
   mapDoc(): MapDoc {
-    return toMapDoc(this.doc);
+    return this.reader.read();
   }
 
   get user(): PresenceState["user"] {
@@ -234,6 +238,7 @@ export class Session {
     this.provider.awareness.setLocalState(null);
     this.provider.destroy();
     this.undo.destroy();
+    this.reader.destroy();
     this.doc.destroy();
   }
 }
