@@ -54,6 +54,7 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Public maps
 
+- Nothing open; ideas: tags, a featured list chosen by admins.
 
 ## Performance
 
