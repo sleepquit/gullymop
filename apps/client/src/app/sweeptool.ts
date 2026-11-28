@@ -71,6 +71,119 @@ export function refreshSweepOverlay(): void {
   viewer.setLines("tool-lines-2", caps.flatMap((c) => c.flatMap((p, i) => [p, c[(i + 1) % c.length]!])), CAP_COLOR);
   const c = src.sweep.center;
   viewer.setHandles("tool-handles", [[c[0] + tr.translation[0], c[1] + tr.translation[1], c[2] + tr.translation[2]]], CAP_COLOR);
+  drawGizmo();
+}
+
+// ---- the 3D handle: three axis arrows and a ring for turning ---------------------------------------
+
+const AXIS_COLORS = [0xff6b6b, 0x69db7c, 0x4dabf7] as const;
+const RING_STEPS = 48;
+export const GIZMO_KEYS = ["sweep-gizmo-0", "sweep-gizmo-1", "sweep-gizmo-2", "sweep-gizmo-ring"] as const;
+
+/** World length of the arrows: about a seventh of the distance to the camera, so it keeps its screen size. */
+function gizmoSize(c: Vec3): number {
+  const cam = viewer.cameraPosition();
+  return Math.max(4, Math.hypot(c[0] - cam[0], c[1] - cam[1], c[2] - cam[2]) * 0.14);
+}
+
+function ringPoints(c: Vec3, r: number): Vec3[] {
+  const pts: Vec3[] = [];
+  for (let i = 0; i < RING_STEPS; i++) {
+    const a = (i / RING_STEPS) * Math.PI * 2;
+    pts.push([c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r, c[2]]);
+  }
+  return pts;
+}
+
+function drawGizmo(): void {
+  const c = capCenter();
+  if (!c) {
+    for (const k of GIZMO_KEYS) viewer.setLines(k, [], 0);
+    return;
+  }
+  const len = gizmoSize(c);
+  for (const i of [0, 1, 2] as const) {
+    const tip: Vec3 = [...c];
+    tip[i] += len;
+    // A shaft with a small two-line head.
+    const back: Vec3 = [...tip];
+    back[i] -= len * 0.18;
+    const side = i === 2 ? 0 : 2;
+    const h1: Vec3 = [...back];
+    const h2: Vec3 = [...back];
+    h1[side] += len * 0.08;
+    h2[side] -= len * 0.08;
+    viewer.setLines(GIZMO_KEYS[i], [c, tip, tip, h1, tip, h2], AXIS_COLORS[i], false, true);
+  }
+  const ring = ringPoints(c, len * 0.75);
+  viewer.setLines(GIZMO_KEYS[3], ring.flatMap((p, i) => [p, ring[(i + 1) % ring.length]!]), CAP_COLOR, false, true);
+}
+
+/** Refreshes the handle's size after the 3D camera moves. */
+export function refreshSweepGizmo(): void {
+  if (S.tool.value === "sweep") drawGizmo();
+}
+
+function distToSegment(px: number, py: number, a: [number, number], b: [number, number]): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(px - (a[0] + dx * t), py - (a[1] + dy * t));
+}
+
+/** Which part of the 3D handle is under the pointer: an axis (0–2), the ring (3), or nothing. */
+function gizmoPart(x: number, y: number): number | null {
+  const c = capCenter();
+  if (!c) return null;
+  const sc = viewer.projectToScreen("3d", c);
+  if (!sc) return null;
+  const len = gizmoSize(c);
+  let best: number | null = null;
+  let bestD = 8;
+  for (const i of [0, 1, 2] as const) {
+    const tip: Vec3 = [...c];
+    tip[i] += len;
+    const st = viewer.projectToScreen("3d", tip);
+    if (!st) continue;
+    const d = distToSegment(x, y, sc, st);
+    if (d < bestD) (bestD = d), (best = i);
+  }
+  const ring = ringPoints(c, len * 0.75).map((p) => viewer.projectToScreen("3d", p));
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (!a || !b) continue;
+    const d = distToSegment(x, y, a, b);
+    if (d < bestD) (bestD = d), (best = 3);
+  }
+  return best;
+}
+
+/** Point on a world line closest to the pointer ray. */
+function closestOnAxis(x: number, y: number, through: Vec3, axis: 0 | 1 | 2): number | null {
+  const ray = viewer.ray("3d", x, y);
+  if (!ray) return null;
+  const u: Vec3 = [0, 0, 0];
+  u[axis] = 1;
+  const v = ray.dir;
+  const w: Vec3 = [through[0] - ray.origin[0], through[1] - ray.origin[1], through[2] - ray.origin[2]];
+  const b = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const c = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+  const d = u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
+  const e = v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+  const denom = c - b * b; // |u| = 1
+  if (Math.abs(denom) < 1e-6) return null;
+  // Parameter along the axis line (through + s·u).
+  return (b * e - c * d) / denom;
+}
+
+function angleOnRing(x: number, y: number, c: Vec3): number | null {
+  const ray = viewer.ray("3d", x, y);
+  if (!ray || Math.abs(ray.dir[2]) < 1e-4) return null;
+  const t = (c[2] - ray.origin[2]) / ray.dir[2];
+  if (t <= 0) return null;
+  return (Math.atan2(ray.origin[1] + ray.dir[1] * t - c[1], ray.origin[0] + ray.dir[0] * t - c[0]) * 180) / Math.PI;
 }
 
 function setTransform(next: typeof S.sweepTransform.value): void {
@@ -142,6 +255,11 @@ export interface CapDrag {
   start: Vec3;
   from: Vec3;
   vertical: boolean;
+  /** Dragging one arrow of the 3D handle (0–2) or its ring (3). */
+  part?: number;
+  startS?: number;
+  startAngle?: number;
+  fromAngles?: Vec3;
 }
 
 function capCenter(): Vec3 | null {
@@ -175,13 +293,40 @@ function pointOnDragPlane(pane: PaneKind, x: number, y: number, through: Vec3, v
 export function capPointerDown(pane: PaneKind, x: number, y: number, alt: boolean): CapDrag | null {
   const c = capCenter();
   if (!c) return null;
+  const from: Vec3 = [...S.sweepTransform.value.translation];
+  if (pane === "3d") {
+    const part = gizmoPart(x, y);
+    if (part !== null && part < 3) {
+      const s = closestOnAxis(x, y, c, part as 0 | 1 | 2);
+      if (s !== null) return { kind: "sweep-cap", pane, start: c, from, vertical: false, part, startS: s };
+    } else if (part === 3) {
+      const a = angleOnRing(x, y, c);
+      if (a !== null) return { kind: "sweep-cap", pane, start: c, from, vertical: false, part, startAngle: a, fromAngles: [...S.sweepTransform.value.angles] };
+    }
+  }
   const start = pointOnDragPlane(pane, x, y, c, alt);
-  return start ? { kind: "sweep-cap", pane, start, from: [...S.sweepTransform.value.translation], vertical: alt } : null;
+  return start ? { kind: "sweep-cap", pane, start, from, vertical: alt } : null;
 }
 
 export function capPointerMove(d: CapDrag, x: number, y: number): void {
   const c = capCenter();
   if (!c) return;
+  if (d.part !== undefined && d.part < 3 && d.startS !== undefined) {
+    const s = closestOnAxis(x, y, d.start, d.part as 0 | 1 | 2);
+    if (s === null) return;
+    const translation: Vec3 = [...d.from];
+    translation[d.part] = d.from[d.part]! + snap(s - d.startS, step());
+    setTransform({ ...S.sweepTransform.value, translation });
+    return;
+  }
+  if (d.part === 3 && d.startAngle !== undefined && d.fromAngles) {
+    const a = angleOnRing(x, y, d.start);
+    if (a === null) return;
+    const angles: Vec3 = [...d.fromAngles];
+    angles[0] = (((d.fromAngles[0] + Math.round((a - d.startAngle) / 15) * 15) % 360) + 360) % 360;
+    setTransform({ ...S.sweepTransform.value, angles });
+    return;
+  }
   const p = pointOnDragPlane(d.pane, x, y, d.start, d.vertical);
   if (!p) return;
   const g = step();
@@ -194,5 +339,7 @@ export function capPointerMove(d: CapDrag, x: number, y: number): void {
 }
 
 export function capPointerCancel(d: CapDrag): void {
-  setTransform({ ...S.sweepTransform.value, translation: d.from });
+  setTransform({ ...S.sweepTransform.value, translation: d.from, ...(d.fromAngles ? { angles: d.fromAngles } : {}) });
 }
+
+viewer.onCameraMoved = refreshSweepGizmo;

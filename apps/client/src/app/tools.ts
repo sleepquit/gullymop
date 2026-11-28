@@ -174,6 +174,7 @@ export function refreshToolOverlay(): void {
   viewer.setHandles("tool-handles", [], 0);
   clear("tool-lines");
   clear("tool-lines-2");
+  for (const k of SW.GIZMO_KEYS) clear(k);
   if (t !== "clip") viewer.setFaceOverlay("clip-match", [], 0, 0);
   if (!t) return;
   if (t === "sweep") {

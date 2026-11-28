@@ -320,6 +320,9 @@ export class MapViewer {
 
   /** Called (throttled) when the 3D camera moves, so presence can be shared. */
   onCameraChange: ((position: Vec3, direction: Vec3) => void) | undefined;
+  /** Called (unthrottled) whenever the 3D camera has moved, before the frame draws. */
+  onCameraMoved: (() => void) | undefined;
+  private lastMoved = new THREE.Vector3(Number.NaN, 0, 0);
   /** Which pane the keyboard talks to (TrenchBroom: focus follows the mouse). */
   focused: PaneKind = "3d";
 
@@ -498,6 +501,10 @@ export class MapViewer {
     if (this.fly(dt)) this.dirty = true;
     if (this.animateGhosts(dt)) this.dirty = true;
     this.reportCamera(now);
+    if (this.onCameraMoved && !this.camera3d.position.equals(this.lastMoved)) {
+      this.lastMoved.copy(this.camera3d.position);
+      this.onCameraMoved();
+    }
     this.updateRects();
     const key = this.rects.map((r) => `${r.kind}:${r.x},${r.y},${r.w},${r.h}`).join("|");
     if (key !== this.rectKey) {
@@ -1138,7 +1145,7 @@ export class MapViewer {
     for (const t of d.tags3d) t.visible = onScreen > 140;
   }
 
-  setLines(key: string, segments: Vec3[], color: number, dashed = false): void {
+  setLines(key: string, segments: Vec3[], color: number, dashed = false, only3d = false): void {
     this.removeOverlay(key);
     if (segments.length < 2) return;
     const geo = new THREE.BufferGeometry();
@@ -1149,7 +1156,7 @@ export class MapViewer {
     const l = new THREE.LineSegments(geo, mat);
     if (dashed) l.computeLineDistances();
     l.layers.enable(L3D);
-    l.layers.enable(L2D);
+    if (!only3d) l.layers.enable(L2D);
     l.renderOrder = 1000;
     l.raycast = () => undefined;
     const group = new THREE.Group();
