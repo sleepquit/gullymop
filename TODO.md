@@ -75,14 +75,17 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 ## Project
 
 - Choose a license (GPLv3 or AGPL would allow porting TrenchBroom code).
+  Note: the Sweep tool's math (`apps/client/src/sweep.ts`) follows
+  TrenchBroom's SweepToolUtils closely, and TrenchBroom is GPLv3; with a
+  non-GPL license that file should be rewritten from the manual instead.
 - Pick a final name (working titles: Gullymop, "Trenchcoat").
-- Contribution notes, issue templates, CI running `pnpm test` and `typecheck`.
 
 ## Dev notes
 
-- Browser tests so far were done by hand and with headless Chrome via
-  puppeteer-core (scripts were not committed). Use two separate browser
-  launches for two-user tests; a second tab in the same browser gets no frames.
-- Tests: mapcore 87, doc 28, server 60, client 40.
-- `window.__gullymop` exposes the viewer, store and edit commands for scripted
-  browser checks.
+- Browser checks are done with Playwright and headless Chrome (software GL)
+  against the dev servers, using `window.__gullymop` (viewer, store, edit
+  commands, rebuild timings); the scripts are not committed. Use two separate
+  browser launches for two-user tests.
+- Tests: mapcore 90, doc 29, client 59, server 70 (CI runs them, builds, and
+  starts the bundle and the Docker image).
+- `apps/server/scripts/load.ts` is the server load test (see docs/DEPLOY.md).
