@@ -67,3 +67,20 @@ describe("moving Quake 3 primitives", () => {
     expect(Math.min(...g.vertices.map((v) => v[2]))).toBe(64);
   });
 });
+
+describe("turning and mirroring Quake 3 primitives", () => {
+  it("turns a patch", async () => {
+    const { transformOpaque } = await import("../src");
+    const turned = transformOpaque(PATCH, ([x, y, z]) => [-y, x, z])!;
+    expect(parsePatch(turned)!.points[2]![0]!.slice(0, 3)).toEqual([-0, 64, 0].map((n) => n + 0));
+  });
+  it("keeps a mirrored brush primitive a valid solid", async () => {
+    const { transformOpaque } = await import("../src");
+    const mirrored = transformOpaque(BRUSHDEF, ([x, y, z]) => [-x, y, z], true)!;
+    const g = computeBrushGeometry(brushDefAsBrush("b", parseBrushDef(mirrored)!));
+    expect(g.valid).toBe(true);
+    expect(Math.min(...g.vertices.map((v) => v[0]))).toBe(-64);
+    const plain = transformOpaque(BRUSHDEF, ([x, y, z]) => [-x, y, z], false)!;
+    expect(computeBrushGeometry(brushDefAsBrush("b", parseBrushDef(plain)!)).valid).toBe(false);
+  });
+});

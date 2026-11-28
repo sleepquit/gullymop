@@ -21,6 +21,7 @@ export {
   insertObjects,
   movePrimitives,
   replaceBrushes,
+  setPrimitiveRaw,
   setFaces,
   swapBrushes,
   type FaceChange,

@@ -1,4 +1,4 @@
-import { LOCAL_ORIGIN, addBrush, deleteBrushes, replaceBrushes, roots, setProperty, swapBrushes } from "@gullymop/doc";
+import { LOCAL_ORIGIN, addBrush, deleteBrushes, replaceBrushes, roots, setPrimitiveRaw, setProperty, swapBrushes } from "@gullymop/doc";
 import {
   about,
   applyAffine,
@@ -28,6 +28,7 @@ import {
   type Brush,
   type Entity,
   type Vec3,
+  transformOpaque,
 } from "@gullymop/mapcore";
 import { expandSelection, isContainerEntity } from "../selection";
 import { VIEW_AXES, snap, type PaneKind } from "../views";
@@ -94,9 +95,24 @@ const parseVec = (s: string | undefined): Vec3 | null => {
 export interface TransformSource {
   brushes: OwnedBrush[];
   points: Entity[];
+  /** Quake 3 patches and brush primitives (kept as text). */
+  opaque?: Array<{ id: string; raw: string }>;
 }
 
-export const currentSource = (): TransformSource => ({ brushes: selectedBrushes(), points: selectedPoints() });
+/** Selected Quake 3 patches and brush primitives. */
+export function selectedOpaque(): Array<{ id: string; raw: string }> {
+  const doc = S.currentDoc.value;
+  if (!doc) return [];
+  const sel = expandSelection(doc, S.selection.value);
+  const out: Array<{ id: string; raw: string }> = [];
+  for (const e of doc.entities) {
+    const whole = sel.entities.has(e.id) && !isContainerEntity(doc, e.id);
+    for (const p of e.primitives) if (p.kind === "opaque" && (whole || sel.brushes.has(p.id))) out.push({ id: p.id, raw: p.raw });
+  }
+  return out;
+}
+
+export const currentSource = (): TransformSource => ({ brushes: selectedBrushes(), points: selectedPoints(), opaque: selectedOpaque() });
 
 /**
  * Applies a transform to `source` (default: the selection). `yaw` (degrees
@@ -108,8 +124,12 @@ export function transformSelection(
   opts: { yaw?: number; mirrorAxis?: 0 | 1 | 2; source?: TransformSource; group?: boolean; quiet?: boolean } = {},
 ): boolean {
   if (!editable()) return false;
-  const { brushes, points } = opts.source ?? currentSource();
-  if (brushes.length === 0 && points.length === 0) return false;
+  const { brushes, points, opaque = [] } = opts.source ?? currentSource();
+  if (brushes.length === 0 && points.length === 0 && opaque.length === 0) return false;
+  const mirrored = det3(a.m) < 0;
+  const turned = opaque
+    .map((o) => ({ id: o.id, raw: transformOpaque(o.raw, (p) => applyAffine(a, p), mirrored, (n) => formatNumber(Math.round(n * 1000) / 1000)) }))
+    .filter((o): o is { id: string; raw: string } => o.raw !== null);
   const moved = brushes.map(({ brush }) => transformBrush(brush, a, S.textureLock.value));
   if (moved.some((b) => !computeBrushGeometry(b).valid)) {
     if (!opts.quiet) S.notify("warn", "That would break a brush, so nothing was changed.");
@@ -117,6 +137,7 @@ export function transformSelection(
   }
   const write = (doc: import("yjs").Doc): void => {
     replaceBrushes(doc, moved);
+    for (const o of turned) setPrimitiveRaw(doc, o.id, o.raw);
     for (const e of points) {
       const o = parseVec(getProperty(e, "origin"));
       if (o) setProperty(doc, e.id, "origin", applyAffine(a, o).map((x) => formatNumber(Math.round(x * 1000) / 1000)).join(" "));

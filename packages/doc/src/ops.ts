@@ -310,3 +310,12 @@ export function createUndoManager(doc: Y.Doc): Y.UndoManager {
   });
 }
 
+
+/** Replaces the text of a primitive kept as written (a Quake 3 patch or brush primitive). */
+export function setPrimitiveRaw(doc: Y.Doc, id: string, raw: string, options?: OpOptions): void {
+  const r = roots(doc);
+  doc.transact(() => {
+    const m = r.primitives.get(id);
+    if (m?.get("kind") === "opaque" && m.get("raw") !== raw) m.set("raw", raw);
+  }, originOf(options));
+}

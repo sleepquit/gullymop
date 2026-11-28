@@ -195,11 +195,14 @@ export function brushDefAsBrush(id: string, faces: BrushDefFace[]): import("./ty
 }
 
 /**
- * Moves a Quake 3 patch or brush primitive by rewriting its coordinates in
- * place (everything else in the text stays as written). Returns null for
- * anything it does not know how to move.
+ * Moves, turns or mirrors a Quake 3 patch or brush primitive by rewriting its
+ * coordinates in place (everything else in the text stays as written).
+ * `mirrored` says the transform flips handedness, so brush planes keep facing
+ * out. Brush primitive texture matrices are kept, so textures on turned
+ * brush primitives do not follow the turn. Returns null for anything it does
+ * not know how to transform.
  */
-export function translateOpaque(raw: string, delta: Vec3, format: (n: number) => string = (n) => String(Math.round(n * 1e6) / 1e6)): string | null {
+export function transformOpaque(raw: string, map: (p: Vec3) => Vec3, mirrored = false, format: (n: number) => string = (n) => String(Math.round(n * 1e6) / 1e6)): string | null {
   const patch = /\bpatchDef[23]\b/.exec(raw);
   const brush = /\bbrushDef\b/.exec(raw);
   const kind = patch ? "patch" : brush ? "brush" : null;
@@ -211,6 +214,9 @@ export function translateOpaque(raw: string, delta: Vec3, format: (n: number) =>
   let depth = 0;
   let i = 0;
   let moved = 0;
+  // Brush plane points come in threes; mirrored, each three is written in reverse.
+  let triple: string[] = [];
+  let tripleStart = -1;
   while (i < raw.length) {
     const c = raw[i]!;
     if (c === '"') {
@@ -227,12 +233,22 @@ export function translateOpaque(raw: string, delta: Vec3, format: (n: number) =>
         const inner = close < 0 ? "" : raw.slice(i + 1, close);
         const parts = inner.trim().split(/\s+/);
         if (close > 0 && !inner.includes("(") && parts.length === wantCount && parts.every((p) => Number.isFinite(Number(p)))) {
-          const nums = parts.map(Number);
-          for (let k = 0; k < 3; k++) nums[k] = nums[k]! + delta[k]!;
-          out += `( ${nums.map((n, k) => (k < 3 ? format(n) : parts[k]!)).join(" ")} )`;
+          const p = map([Number(parts[0]), Number(parts[1]), Number(parts[2])]);
+          const text = `( ${[...p.map(format), ...parts.slice(3)].join(" ")} )`;
           i = close + 1;
           depth--;
           moved++;
+          if (kind === "brush" && mirrored) {
+            if (triple.length === 0) tripleStart = out.length;
+            triple.push(text);
+            out += text;
+            if (triple.length === 3) {
+              // Rewrite the three points in reverse order, keeping the spacing between them.
+              const between = out.slice(tripleStart).split(/\( [^()]* \)/);
+              out = out.slice(0, tripleStart) + [triple[2], between[1], triple[1], between[2], triple[0]].join("");
+              triple = [];
+            }
+          } else out += text;
           continue;
         }
       }
@@ -241,4 +257,9 @@ export function translateOpaque(raw: string, delta: Vec3, format: (n: number) =>
     i++;
   }
   return moved > 0 ? out : null;
+}
+
+/** Moves a Quake 3 patch or brush primitive (see transformOpaque). */
+export function translateOpaque(raw: string, delta: Vec3, format?: (n: number) => string): string | null {
+  return transformOpaque(raw, (p) => [p[0] + delta[0], p[1] + delta[1], p[2] + delta[2]], false, format);
 }
