@@ -1,0 +1,15 @@
+{
+  "name": "gullymop",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Collaborative, browser-based map editor compatible with TrenchBroom map formats",
+  "type": "module",
+  "scripts": {
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@10.28.0"
+}

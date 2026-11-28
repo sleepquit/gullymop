@@ -1,0 +1,49 @@
+// Game: Generic
+// Format: Valve
+// entity 0
+{
+"classname" "worldspawn"
+"mapversion" "220"
+"_tb_textures" "textures/base"
+// brush 0
+{
+( -64 -64 -16 ) ( -64 -63 -16 ) ( -64 -64 -15 ) base_wall [ 0 -1 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) base_wall [ 1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) base_floor [ -1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
+( 64 64 16 ) ( 64 65 16 ) ( 65 64 16 ) base_ceil [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
+( 64 64 16 ) ( 65 64 16 ) ( 64 64 17 ) base_wall [ -1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( 64 64 16 ) ( 64 64 17 ) ( 64 65 16 ) base_wall [ 0 1 0 0 ] [ 0 0 -1 0 ] 0 1 1
+}
+}
+// entity 1
+{
+"classname" "func_group"
+"_tb_type" "_tb_layer"
+"_tb_name" "Details"
+"_tb_id" "1"
+"_tb_layer_sort_index" "0"
+}
+// entity 2
+{
+"classname" "info_player_start"
+"origin" "0 0 24"
+"angle" "90"
+"_tb_layer" "1"
+}
+// entity 3
+{
+"classname" "func_group"
+"_tb_type" "_tb_group"
+"_tb_name" "Storefront"
+"_tb_id" "2"
+"_tb_layer" "1"
+// brush 0
+{
+( 128 -64 -16 ) ( 128 -63 -16 ) ( 128 -64 -15 ) shop/sign_open [ 0 -1 0 16 ] [ 0 0 -1 8 ] 15 0.5 0.5
+( 128 -64 -16 ) ( 128 -64 -15 ) ( 129 -64 -16 ) base_wall [ 1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( 128 -64 -16 ) ( 129 -64 -16 ) ( 128 -63 -16 ) base_floor [ -1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
+( 192 64 16 ) ( 192 65 16 ) ( 193 64 16 ) base_ceil [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
+( 192 64 16 ) ( 193 64 16 ) ( 192 64 17 ) base_wall [ -1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( 192 64 16 ) ( 192 64 17 ) ( 192 65 16 ) base_wall [ 0 1 0 0 ] [ 0 0 -1 0 ] 0 1 1
+}
+}

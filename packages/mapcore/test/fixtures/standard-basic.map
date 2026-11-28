@@ -1,0 +1,24 @@
+// Game: Quake
+// Format: Standard
+// entity 0
+{
+"classname" "worldspawn"
+"wad" "id1.wad"
+"message" "Hello\nWorld"
+// brush 0
+{
+( -64 -64 -16 ) ( -64 -63 -16 ) ( -64 -64 -15 ) city4_2 0 0 0 1 1
+( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) city4_2 0 0 0 1 1
+( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) city4_2 0 0 0 1 1
+( 64 64 16 ) ( 64 65 16 ) ( 65 64 16 ) city4_2 0 0 0 1 1
+( 64 64 16 ) ( 65 64 16 ) ( 64 64 17 ) city4_2 0 0 0 1 1
+( 64 64 16 ) ( 64 64 17 ) ( 64 65 16 ) city4_2 0 0 0 1 1
+}
+}
+// entity 1
+{
+"classname" "light"
+"origin" "0 0 96"
+"light" "300"
+"_note" "say \"hi\""
+}

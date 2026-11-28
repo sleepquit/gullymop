@@ -1,0 +1,123 @@
+# Gullymop design notes
+
+Decisions made so far. Items marked **open** are undecided.
+
+## Scope and principles
+
+1. The `.map` file is the source of truth you can always leave with. Import
+   from and export to TrenchBroom must be lossless, including `_tb_*` layer and
+   group properties, unknown keys, and primitives we do not model.
+2. Nothing game-specific is hard-coded. `GameConfig.cfg`, `.fgd` files and the
+   texture sources define the game.
+3. Merge at the level of intent. Brushes must stay valid and convex, so
+   geometry is merged whole-object.
+4. Presence over locking.
+5. No compilation, no game launching. A preview mode may come later.
+
+## Targets
+
+- Formats: **Valve 220 first**, Standard next. Quake 2/3 and Hexen 2/Daikatana
+  variants later; patches and brush primitives are preserved opaquely.
+- Rooms: 2-4 simultaneous editors (instance-configurable ceiling).
+- Hosting: a single small VPS. Open source. **Open:** license (GPLv3 or AGPL
+  would allow reading and porting TrenchBroom code).
+
+## Architecture
+
+```
+Browser: UI + WebGL views + mapcore + local CRDT replica
+   |  WebSocket
+Server: room per map (CRDT doc, validation, snapshots, chat), SQLite/Postgres,
+        blob store for textures
+```
+
+- `mapcore` is TypeScript so browser and server share one implementation.
+  Geometry-heavy parts can move to Rust/WASM later behind the same interface.
+- Sync: Yjs (or Loro) document per room, server-authoritative persistence.
+
+## Document model
+
+- Tree: worldspawn, layers, groups, entities, brushes, faces. Every node has a
+  stable id assigned at import (ids are never written to `.map`).
+- Brush geometry (face planes) is one atomic value: last writer wins.
+- Face appearance (texture, UV) is a map keyed by stable face id, so a retexture
+  and a move merge cleanly.
+- Entity properties merge per key.
+- Compound operations (CSG, clip, group) are single transactions.
+- Delete beats concurrent edit; undo can resurrect.
+- Per-user undo. Chat and presence are outside the document.
+
+## Textures
+
+- A **manifest** maps texture name to `{hash, width, height, avgColor, version}`.
+  Faces store only the name, exactly like the `.map`.
+- Dimensions are needed for Valve UV math, so placeholders work with no pixels.
+- Resolver order: local cache, local folder (File System Access API, with
+  `webkitdirectory` fallback), server-hosted blobs, placeholder (flat color and
+  filename). P2P is deferred.
+- Contributed textures are content-addressed on the server, deduplicated,
+  size-limited, garbage-collected after expiry, and served immutably.
+- Contributed texture manifest entries live in the synced document, so upload
+  and replace are undoable and appear in history.
+- Replacing with different dimensions prompts: keep UV numbers, or rescale to
+  preserve world size.
+- Optional "link to local file" watches a file and re-uploads on save.
+- Commercial base assets are never hosted.
+
+## Rooms and identity
+
+- Guests join with a display name; a client id in localStorage keeps
+  attribution, undo and seat across reconnects. Owner key for the creator.
+- Create: name, starting point (blank, `.map`, or bundle), game profile,
+  optional password, editor limit, spectators allowed, listed, public map.
+- **Listed by default.** The `listed` flag exists, but the UI to hide a room is
+  behind a config flag that is off in production. Passworded rooms are listed
+  with a lock icon.
+- **Public map** is a separate switch: anyone can view (spectator mode) and
+  download the bundle, with a license picker.
+- Join tickets: password checked server-side (argon2/scrypt, rate-limited),
+  short-lived signed ticket for the WebSocket. Seat held ~2 minutes after
+  disconnect. Full rooms offer spectating.
+- Expiry: 7 days after last activity. Countdown banner near expiry.
+- Admin: a login page reachable only by direct URL; accounts created by a CLI
+  tool; hashed passwords, rate limiting, httpOnly cookie. Admins can persist,
+  pin, delist and delete rooms. Persisted rooms thin their history.
+
+## History
+
+1. Per-user undo.
+2. Automatic checkpoints: every few minutes of activity, before bulk
+   operations, and on named save points. Dense recently, thinning over time.
+   Stored as snapshots of map content keyed by stable id.
+3. Timeline view with diff overlay; selective restore by selection; full
+   restore as a new change; revert by person; "recently deleted" panel.
+
+Export nudges: "last exported" indicator, warning on leaving with unexported
+changes, expiry countdown.
+
+## Collaboration features
+
+- Ghost avatars at each user's camera, with a name label above, drawn through
+  walls at reduced opacity. In 2D views, a ghost icon with a facing arrow.
+  Presence goes through an ephemeral channel at 10-20 Hz with interpolation.
+- Colored selection highlights; soft claims while dragging.
+- Chat per room: plain text, rate-limited, last ~200 messages kept, clickable
+  "share view" and "share selection" chips, local mute, owner/admin delete.
+- Pinned 3D comments (later).
+
+## Safety on an open, listed instance
+
+Name length limit and filter, Report button, admin delist/delete, per-IP rate
+limits on room creation, per-room storage cap, upload validation (decode, strip
+metadata, size limits), blobs served with `nosniff`.
+
+## Roadmap
+
+| Phase | Goal |
+|---|---|
+| 0 | `mapcore`: parse/serialize Valve and Standard, lossless round-trip (done) |
+| 1 | Brush geometry (planes to vertices), viewer, FGD and GameConfig parsing |
+| 2 | Single-user editor: create/move/rotate/scale, textures, entities, layers, groups |
+| 3 | Multiplayer: sync, rooms, presence, chat, per-user undo |
+| 4 | History and checkpoints, texture uploads and replace, export bundles |
+| 5 | Admin, public maps, clip/vertex/CSG tools, linked groups, comments |
