@@ -7,6 +7,7 @@ import { replaceTexture } from "../app/organize";
 import { collectTextureNames } from "../meshbuild";
 import { Preferences } from "./Preferences";
 import { Dialog } from "./widgets";
+import { reportRoom } from "../api";
 
 const MOUSE: Array<[string, string]> = [
   ["Select", "Left click (Ctrl adds or removes; click empty space to deselect)"],
@@ -190,6 +191,7 @@ export function Dialogs(): JSX.Element | null {
   }
   if (d === "preferences") return <Preferences onClose={close} />;
   if (d === "replaceTexture") return <ReplaceTextureDialog onClose={close} />;
+  if (d === "report") return <ReportDialog />;
   if (d === "about") {
     return (
       <Dialog title="About Gullymop" onClose={close} buttons={<button type="button" class="btn" onClick={close}>Close</button>}>
@@ -209,4 +211,71 @@ export function Dialogs(): JSX.Element | null {
     );
   }
   return null;
+}
+
+function ReportDialog(): JSX.Element | null {
+  const target = S.reportTarget.value;
+  const [reason, setReason] = useState("content");
+  const [text, setText] = useState("");
+  const [state, setState] = useState<"idle" | "sending" | "sent" | string>("idle");
+  if (!target) return null;
+  const close = (): void => {
+    S.dialog.value = null;
+    S.reportTarget.value = null;
+  };
+  const send = async (): Promise<void> => {
+    setState("sending");
+    try {
+      await reportRoom(target.id, reason, text);
+      setState("sent");
+    } catch (e) {
+      setState(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const sent = state === "sent";
+  return (
+    <Dialog
+      title={`Report “${target.name}”`}
+      onClose={close}
+      width={420}
+      buttons={
+        sent ? (
+          <button type="button" class="btn primary" onClick={close}>
+            Close
+          </button>
+        ) : (
+          <>
+            <button type="button" class="btn" onClick={close}>
+              Cancel
+            </button>
+            <button type="button" class="btn primary" disabled={state === "sending"} onClick={() => void send()}>
+              Send report
+            </button>
+          </>
+        )
+      }
+    >
+      {sent ? (
+        <p>Thanks. The people running this server will have a look.</p>
+      ) : (
+        <>
+          <p class="hint">Reports go to the admins of this server, not to the room's owner.</p>
+          <label class="row">
+            What is wrong?
+            <select class="field" value={reason} onChange={(e) => setReason((e.currentTarget as HTMLSelectElement).value)}>
+              <option value="content">Offensive or illegal content</option>
+              <option value="harassment">Harassment in chat</option>
+              <option value="spam">Spam</option>
+              <option value="other">Something else</option>
+            </select>
+          </label>
+          <label class="col" style={{ marginTop: "8px" }}>
+            Details (optional)
+            <textarea class="field" rows={3} maxLength={500} value={text} data-autofocus onInput={(e) => setText((e.currentTarget as HTMLTextAreaElement).value)} />
+          </label>
+          {state !== "idle" && state !== "sending" ? <p class="error">{state}</p> : null}
+        </>
+      )}
+    </Dialog>
+  );
 }

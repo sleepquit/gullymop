@@ -140,6 +140,7 @@ function RoomCard(props: { room: RoomSummary }): JSX.Element {
             Watch
           </button>
         ) : null}
+        <ReportButton id={room.id} name={room.name} />
       </div>
     </li>
   );
@@ -193,6 +194,7 @@ function PublicCard(props: { map: PublicMapSummary }): JSX.Element {
         >
           Join room
         </button>
+        <ReportButton id={m.id} name={m.name} />
       </div>
     </li>
   );
@@ -271,5 +273,22 @@ function CreateRoom(): JSX.Element {
         Rooms are temporary: they expire after {S.idleDays.value} day{S.idleDays.value === 1 ? "" : "s"} without activity. Download your <code>.map</code> often.
       </p>
     </form>
+  );
+}
+
+/** Opens the Report dialog for a room or public map. */
+export function ReportButton(props: { id: string; name: string }): JSX.Element {
+  return (
+    <button
+      type="button"
+      class="btn small report"
+      title="Tell the people running this server about a problem with this room"
+      onClick={() => {
+        S.reportTarget.value = { id: props.id, name: props.name };
+        S.dialog.value = "report";
+      }}
+    >
+      Report
+    </button>
   );
 }

@@ -225,7 +225,9 @@ export interface ContextMenuItem {
 export const contextMenu = signal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
 
 /** UI dialogs. */
-export const dialog = signal<null | "shortcuts" | "about" | "preferences" | "replaceTexture">(null);
+export const dialog = signal<null | "shortcuts" | "about" | "preferences" | "replaceTexture" | "report">(null);
+/** The room the Report dialog is about. */
+export const reportTarget = signal<{ id: string; name: string } | null>(null);
 /** A one-line text prompt (rename layer or group, new layer name). */
 export const prompt = signal<{ title: string; label: string; value: string; ok: (v: string) => void } | null>(null);
 

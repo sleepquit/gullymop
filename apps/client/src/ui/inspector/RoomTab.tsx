@@ -1,3 +1,4 @@
+import { ReportButton } from "../Lobby";
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { getProperty } from "@gullymop/mapcore";
@@ -100,6 +101,7 @@ function RoomInfo(): JSX.Element {
         <button type="button" class="btn primary" onClick={C.exportMap}>
           Download .map
         </button>
+        {C.ownerKeyFor(session.roomId) ? null : <ReportButton id={session.roomId} name={room.name} />}
       </div>
       <p class="hint">
         {room.pinned

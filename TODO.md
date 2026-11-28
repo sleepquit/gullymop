@@ -46,7 +46,7 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Safety and moderation (before an open public instance)
 
-- Name length limit and filter, Report button, admin review queue.
+- A word filter for room and display names (lengths are capped).
 - Texture uploads: re-encoding to strip metadata (type is sniffed from the
   bytes and the header's size is checked; there is no image decoder on the
   server yet).
@@ -54,7 +54,7 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Public maps
 
-- Thumbnails, search/sort, report button.
+- Thumbnails, search/sort.
 
 ## Performance
 

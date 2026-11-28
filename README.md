@@ -291,6 +291,13 @@ and use an HttpOnly, SameSite=Strict cookie, also marked Secure over HTTPS.
 Removing an admin ends their session immediately. Sign-in attempts are rate
 limited. Accounts live in `<data dir>/admins.json`.
 
+Anyone can **Report** a room (on its card in the lobby, on a public map, or
+in the Room tab), with a reason and an optional note; five reports an hour
+per address. Reports show at the top of `/admin`, with a link to the room and
+a short code shared by reports from the same address (the address itself is
+not stored). Dismiss a report once dealt with. They live in
+`<data dir>/reports.json`.
+
 ## Configuration
 
 The server reads these environment variables (all optional):

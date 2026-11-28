@@ -127,6 +127,21 @@ export async function authed<T>(method: string, path: string, ticket: string, bo
 
 const ADMIN = { "X-Gullymop": "1" };
 
+export const reportRoom = (roomId: string, reason: string, text: string): Promise<{ ok: boolean }> =>
+  call("POST", `/api/rooms/${roomId}/report`, { reason, text });
+
+export interface Report {
+  id: string;
+  roomId: string;
+  roomName: string;
+  reason: string;
+  text: string;
+  at: number;
+  from: string;
+}
+export const adminReports = (): Promise<{ reports: Report[] }> => call("GET", "/api/admin/reports", undefined, ADMIN);
+export const adminDismissReport = (id: string): Promise<{ deleted: boolean }> => call("DELETE", `/api/admin/reports/${id}`, undefined, ADMIN);
+
 export const adminMe = (): Promise<{ username: string }> => call("GET", "/api/admin/me", undefined, ADMIN);
 export const adminLogin = (username: string, password: string): Promise<{ username: string }> =>
   call("POST", "/api/admin/login", { username, password }, ADMIN);

@@ -863,6 +863,23 @@ describe("admins", () => {
     return { res, cookie: res.setCookie?.split(";")[0] ?? "" };
   }
 
+  it("collects reports for admins to review and dismiss", async () => {
+    const { room } = await createRoom({ name: "Reported" });
+    const send = (body: unknown) => api("POST", `/api/rooms/${room.id}/report`, body);
+    expect((await send({ reason: "spam", text: "  buy cheap textures  " })).status).toBe(201);
+    expect((await adminApi("GET", "/api/admin/reports")).status).toBe(401);
+    const { cookie } = await signIn("alice");
+    const list = (await adminApi("GET", "/api/admin/reports", undefined, cookie)).body.reports;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ roomId: room.id, roomName: "Reported", reason: "spam", text: "buy cheap textures" });
+    expect(list[0].from).toMatch(/^[0-9a-f]{12}$/);
+    // Five an hour per address.
+    for (let i = 0; i < 4; i++) await send({ reason: "other" });
+    expect((await send({ reason: "other" })).status).toBe(429);
+    expect((await adminApi("DELETE", `/api/admin/reports/${list[0].id}`, undefined, cookie)).status).toBe(200);
+    expect((await adminApi("GET", "/api/admin/reports", undefined, cookie)).body.reports).toHaveLength(4);
+  });
+
   it("stores salted hashes only, validates names and passwords, and ignores case in names", async () => {
     const { AdminStore } = await import("../src/admins");
     const { readFileSync } = await import("node:fs");

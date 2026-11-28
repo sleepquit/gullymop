@@ -13,6 +13,7 @@ import { AdminStore } from "./admins";
 import { LICENSES, licenseById } from "./licenses";
 import { RateLimiter, signAdminToken, signTicket, verifyAdminToken, verifyTicket, type Role } from "./security";
 import { attachConnection, broadcastChatRemoval, broadcastDeletedChange } from "./sync";
+import { REPORT_REASONS, ReportStore } from "./reports";
 
 export interface RunningServer {
   port: number;
@@ -115,6 +116,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   const uploadLimiter = new RateLimiter(40, 60_000);
   const checkpointLimiter = new RateLimiter(20, 60_000);
   const loginLimiter = new RateLimiter(8, 10 * 60_000);
+  const reportLimiter = new RateLimiter(5, 3_600_000);
+  const reports = new ReportStore(config.dataDir, config.secret);
   const admins = new AdminStore(config.dataDir);
 
   const clientIp = (req: IncomingMessage): string => {
@@ -294,6 +297,12 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
     const username = requireAdmin(req);
     if (method === "GET" && path === "/api/admin/me") return sendJson(res, 200, { username });
+    if (method === "GET" && path === "/api/admin/reports") return sendJson(res, 200, { reports: reports.list() });
+    const rep = /^\/api\/admin\/reports\/([0-9a-f]{12})$/.exec(path);
+    if (rep && method === "DELETE") {
+      if (!reports.remove(rep[1]!)) throw new RoomError(404, "No such report.");
+      return sendJson(res, 200, { deleted: true });
+    }
     if (method === "GET" && path === "/api/admin/rooms") {
       return sendJson(res, 200, { rooms: manager.list({ includeUnlisted: true }) });
     }
@@ -418,6 +427,18 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
     const tex = /^\/api\/rooms\/([A-Za-z0-9]+)\/textures(?:\/([0-9a-f]{64}))?$/.exec(path);
     if (tex) return handleTextures(req, res, tex[1]!, tex[2]);
+
+    const report = /^\/api\/rooms\/([A-Za-z0-9]+)\/report$/.exec(path);
+    if (report && method === "POST") {
+      const room = manager.get(report[1]!);
+      if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
+      if (!reportLimiter.take(clientIp(req))) throw new RoomError(429, "You have sent several reports already. Try again later.");
+      const body = await readJson(req, 4096);
+      const reason = REPORT_REASONS.find((r) => r === body["reason"]) ?? "other";
+      const text = typeof body["text"] === "string" ? body["text"].replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, 500) : "";
+      reports.add({ roomId: room.meta.id, roomName: room.meta.name, reason, text, ip: clientIp(req) });
+      return sendJson(res, 201, { ok: true });
+    }
 
     const deleted = /^\/api\/rooms\/([A-Za-z0-9]+)\/deleted$/.exec(path);
     if (deleted && method === "GET") {

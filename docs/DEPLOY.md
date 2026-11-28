@@ -87,6 +87,7 @@ Everything lives in the data folder (`GULLYMOP_DATA_DIR`):
 | `rooms/<id>.cp.*.json.gz` | Checkpoints (saved copies of the map) | its history is gone |
 | `blobs/` | Uploaded textures, named by their SHA-256 hash | textures go missing |
 | `admins.json` | Admin accounts (hashed passwords) | re-add admins |
+| `reports.json` | Reports waiting for an admin | the queue is empty |
 | `secret.key` | Signs join tickets and admin sessions | everyone has to join again; nothing else |
 
 Every file is written to a temporary name and renamed into place, so copying

@@ -4,12 +4,15 @@ import "./ui/theme.css";
 import {
   ApiError,
   adminDeleteRoom,
+  adminDismissReport,
+  adminReports,
   adminLogin,
   adminLogout,
   adminMe,
   adminPin,
   adminRooms,
   setPublicMap,
+  type Report,
   type RoomSummary,
 } from "./api";
 
@@ -74,10 +77,44 @@ export function mountAdmin(): void {
     }
     const body = el("tbody");
     const status = el("div", { class: "hint" });
+    const reportBody = el("tbody");
+    const reportBox = el("div", {});
+
+    function reportRow(r: Report, rooms: RoomSummary[]): HTMLTableRowElement {
+      const exists = rooms.some((x) => x.id === r.roomId);
+      const dismiss = el("button", { class: "small", title: "Remove this report from the list" }, "Dismiss");
+      dismiss.addEventListener("click", async () => {
+        try {
+          await adminDismissReport(r.id);
+        } catch (e) {
+          status.textContent = errorText(e);
+        }
+        await load();
+      });
+      const name = exists ? el("a", { href: `/#room=${r.roomId}`, target: "_blank", rel: "noopener" }, r.roomName) : el("span", {}, `${r.roomName} (gone)`);
+      return el(
+        "tr",
+        {},
+        el("td", {}, name),
+        el("td", {}, r.reason),
+        el("td", {}, r.text || "–"),
+        el("td", {}, when(r.at)),
+        el("td", { title: "Reports from the same address share this code" }, r.from),
+        el("td", {}, dismiss),
+      );
+    }
+
+    reportBox.append(
+      el("h2", {}, "Reports"),
+      el("table", {}, el("thead", {}, el("tr", {}, ...["Room", "Reason", "Details", "When", "From", ""].map((h) => el("th", {}, h)))), reportBody),
+      el("p", { class: "hint" }, "Open the room to look, then delete it below or dismiss the report."),
+    );
 
     async function load(): Promise<void> {
       try {
-        const { rooms } = await adminRooms();
+        const [{ rooms }, { reports }] = await Promise.all([adminRooms(), adminReports()]);
+        reportBody.replaceChildren(...reports.map((r) => reportRow(r, rooms)));
+        reportBox.hidden = reports.length === 0;
         body.replaceChildren(...rooms.map(row));
         status.textContent = `${rooms.length} room${rooms.length === 1 ? "" : "s"}`;
       } catch (e) {
@@ -155,6 +192,7 @@ export function mountAdmin(): void {
         "div",
         { class: "dashboard" },
         el("header", {}, el("h1", {}, "Rooms"), el("span", { class: "tag" }, `signed in as ${me}`), logout),
+        reportBox,
         el(
           "table",
           {},

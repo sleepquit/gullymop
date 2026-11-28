@@ -1373,3 +1373,12 @@ select.field {
 .chat-line .chat-delete:focus {
   visibility: visible;
 }
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.room-card .report {
+  margin-left: auto;
+}
