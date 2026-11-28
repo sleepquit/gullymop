@@ -128,3 +128,49 @@ describe("PCX", () => {
     expect([...img.pixels.slice(0, 4)]).toEqual([10, 20, 30, 255]);
   });
 });
+
+describe("WAD lists", () => {
+  it("prefers the WADs the map lists", async () => {
+    const { TextureLibrary } = await import("../src/textures");
+    // Two WAD2 files, each with an 8×8 texture "wall" of a different color index.
+    const wad = (index: number): File => {
+      const w = 8, h = 8;
+      const mip = new Uint8Array(40 + w * h + (w * h) / 4 + (w * h) / 16 + (w * h) / 64);
+      const mv = new DataView(mip.buffer);
+      "wall".split("").forEach((c, i) => (mip[i] = c.charCodeAt(0)));
+      mv.setUint32(16, w, true);
+      mv.setUint32(20, h, true);
+      mv.setUint32(24, 40, true);
+      mip.fill(index, 40, 40 + w * h);
+      const head = new Uint8Array(12);
+      const hv = new DataView(head.buffer);
+      "WAD2".split("").forEach((c, i) => (head[i] = c.charCodeAt(0)));
+      hv.setInt32(4, 1, true);
+      hv.setInt32(8, 12 + mip.length, true);
+      const dir = new Uint8Array(32);
+      const dv = new DataView(dir.buffer);
+      dv.setInt32(0, 12, true);
+      dv.setInt32(4, mip.length, true);
+      dv.setInt32(8, mip.length, true);
+      dir[12] = 0x44;
+      "wall".split("").forEach((c, i) => (dir[16 + i] = c.charCodeAt(0)));
+      return new File([head, mip, dir], "x.wad");
+    };
+    const lib = new TextureLibrary();
+    lib.setFiles([]);
+    const r = await lib.indexWads([
+      { path: "id1/a.wad", file: wad(1) },
+      { path: "id1/b.wad", file: wad(2) },
+    ]);
+    expect(r.wads).toBe(2);
+    // The first pixel's palette index says which WAD it came from.
+    const pick = (): number => new Uint8Array((lib as any).wadHit("wall").buf as ArrayBuffer)[12 + 40]!;
+    const first = pick();
+    expect(first).toBe(1);
+    expect(lib.setWadList(["/quake/id1/B.wad"])).toBe(true);
+    expect(pick()).not.toBe(first);
+    expect(lib.setWadList(["b.wad"])).toBe(false);
+    lib.setWadList(null);
+    expect(pick()).toBe(first);
+  });
+});

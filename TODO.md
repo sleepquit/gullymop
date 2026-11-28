@@ -59,8 +59,6 @@ as single values, losing per-face merging.
 - Vertex, clip and CSG editing of Quake 3 patches and brush primitives
   (they are drawn, kept exactly, and move, turn, flip and scale; a turned
   brush primitive keeps its texture matrix, so its texture does not turn).
-- Known difference: every WAD found is read; TrenchBroom reads only those in
-  the worldspawn `wad` key (`materials.attribute`).
 
 ## Project
 

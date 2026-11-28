@@ -157,7 +157,38 @@ export class TextureLibrary {
   private names: string[] = [];
 
   /** Textures inside WAD files, by lowercase name. */
-  private wadIndex = new Map<string, { buf: ArrayBuffer; tex: WadTexture }>();
+  /** Textures inside WAD files, by lowercase name: every WAD that has one, in file order. */
+  private wadIndex = new Map<string, Array<{ buf: ArrayBuffer; tex: WadTexture; wad: string }>>();
+  /** WAD file names (lower case) the map lists in its worldspawn, when the game says to use them; null: all. */
+  private wadFilter: Set<string> | null = null;
+
+  /**
+   * Limits WAD textures to the WADs a map names (TrenchBroom's
+   * materials.attribute, usually the worldspawn "wad" key: paths separated
+   * by ";"). Matched by file name. Null or an empty list reads every WAD.
+   * Returns whether anything changed.
+   */
+  setWadList(paths: string[] | null): boolean {
+    const next = paths?.length ? new Set(paths.map((p) => normalizePath(p.trim()).split("/").pop()!.toLowerCase()).filter(Boolean)) : null;
+    const same = (next === null && this.wadFilter === null) || (next !== null && this.wadFilter !== null && next.size === this.wadFilter.size && [...next].every((w) => this.wadFilter!.has(w)));
+    if (same) return false;
+    this.wadFilter = next;
+    // WAD textures already made may come from a WAD that is now left out.
+    for (const name of [...this.cache.keys()]) {
+      if (this.wadIndex.has(name.toLowerCase())) {
+        this.cache.get(name)?.texture.dispose();
+        this.cache.delete(name);
+      }
+    }
+    return true;
+  }
+
+  private wadHit(name: string): { buf: ArrayBuffer; tex: WadTexture } | undefined {
+    const list = this.wadIndex.get(name.toLowerCase());
+    if (!list) return undefined;
+    // A listed WAD wins; with a list, a texture only in other WADs still shows rather than going missing.
+    return (this.wadFilter && list.find((h) => this.wadFilter!.has(h.wad))) || list[0];
+  }
   private palette: Uint8Array | null = null;
   /** Quake 2's palette, for .wal textures. */
   private q2Palette: Uint8Array | null = null;
@@ -215,7 +246,10 @@ export class TextureLibrary {
       wads++;
       for (const tex of list) {
         const key = tex.name.toLowerCase();
-        if (!this.wadIndex.has(key)) this.wadIndex.set(key, { buf, tex });
+        const wad = normalizePath(e.path).split("/").pop()!.toLowerCase();
+        const list = this.wadIndex.get(key);
+        if (list) list.push({ buf, tex, wad });
+        else this.wadIndex.set(key, [{ buf, tex, wad }]);
         names.add(key);
         if (tex.version === 2 && !this.palette) needsPalette = true;
       }
@@ -226,7 +260,7 @@ export class TextureLibrary {
   }
 
   private wadTexture(name: string): LoadedTexture | undefined {
-    const hit = this.wadIndex.get(name.toLowerCase());
+    const hit = this.wadHit(name);
     if (!hit) return undefined;
     const img = decodeMiptex(hit.buf, hit.tex, hit.tex.version === 2 ? (this.palette ?? grayPalette()) : null);
     return img ? rgbaTexture(img) : undefined;
@@ -383,7 +417,7 @@ export class TextureLibrary {
       const img = decodeWal(await file.arrayBuffer(), this.q2Palette ?? grayPalette());
       return img ? rgbaToPng(img, name) : undefined;
     }
-    const hit = this.wadIndex.get(name.toLowerCase());
+    const hit = this.wadHit(name);
     if (!hit) return undefined;
     const img = decodeMiptex(hit.buf, hit.tex, hit.tex.version === 2 ? (this.palette ?? grayPalette()) : null);
     return img ? rgbaToPng(img, name) : undefined;

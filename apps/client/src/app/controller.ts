@@ -11,6 +11,7 @@ import {
 import {
   describeDuplicateKeys,
   flattenEntityDef,
+  getProperty,
   modelAttribute,
   resolveModel,
   indexEntities,
@@ -80,6 +81,18 @@ let runToken = 0;
 // ---------------------------------------------------------------------------
 // Game folders and local maps
 // ---------------------------------------------------------------------------
+
+/**
+ * When the game configuration names a worldspawn key listing texture
+ * packages (materials.attribute, "wad" for Quake), WAD textures come from
+ * the WADs listed there first, as in TrenchBroom.
+ */
+function applyWadList(doc: MapDoc): void {
+  const key = S.gameConfig.value?.materials.attribute;
+  const world = doc.entities.find((e) => getProperty(e, "classname") === "worldspawn");
+  const value = key && world ? getProperty(world, key) : undefined;
+  textures.setWadList(value ? value.split(";").filter((p) => p.trim()) : null);
+}
 
 async function refreshResources(): Promise<void> {
   S.gameConfig.value = undefined;
@@ -186,6 +199,7 @@ export async function refreshMap(opts: { keepCamera?: boolean } = {}): Promise<v
 
   textures.reset();
   textures.useRealTextures = S.showTextures.value;
+  applyWadList(doc);
   const names = collectTextureNames(doc);
   const { found, missing } = await textures.load(names);
   if (token !== runToken) return;
@@ -318,6 +332,7 @@ export function queueRebuild(): void {
         if (!session.ready) continue;
         const doc = timed("mapDoc", () => session.mapDoc());
         textures.useRealTextures = S.showTextures.value;
+        applyWadList(doc);
         const names = collectTextureNames(doc);
         const { found } = await textures.load(names);
         if (S.session.value !== session) break;

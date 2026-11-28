@@ -256,7 +256,9 @@ and palettes inside them are found (Quake WADs need `gfx/palette.lmp`, Quake 2
 textures `pics/colormap.pcx`). Point entities whose FGD class has a
 `model(...)` or `studio(...)` show their model (Quake and Half-Life `.mdl`, Quake 2 `.md2` with its PCX
 skin, Quake 3 `.md3`, and Quake or Half-Life `.bsp` item models). Quake 3 shader scripts
-(`scripts/*.shader`) give shader names their editor image. Missing textures show as colored
+(`scripts/*.shader`) give shader names their editor image. When the game
+configuration names a worldspawn key for texture packages (`wad` for Quake),
+textures come from the WADs the map lists first. Missing textures show as colored
 placeholders with their name.
 
 In a room, the Room tab's **Room textures → Upload…** adds images for everyone (up to 4 MB
