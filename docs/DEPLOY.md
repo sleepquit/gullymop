@@ -92,6 +92,7 @@ Everything lives in the data folder (`GULLYMOP_DATA_DIR`):
 | `blobs/` | Uploaded textures, named by their SHA-256 hash | textures go missing |
 | `admins.json` | Admin accounts (hashed passwords) | re-add admins |
 | `reports.json` | Reports waiting for an admin | the queue is empty |
+| `activity.json` | Daily visit and use totals, recent events (admin page) | the history starts over |
 | `secret.key` | Signs join tickets and admin sessions | everyone has to join again; nothing else |
 
 Every file is written to a temporary name and renamed into place, so copying

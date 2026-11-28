@@ -146,6 +146,35 @@ export interface Report {
 export const adminReports = (): Promise<{ reports: Report[] }> => call("GET", "/api/admin/reports", undefined, ADMIN);
 export const adminDismissReport = (id: string): Promise<{ deleted: boolean }> => call("DELETE", `/api/admin/reports/${id}`, undefined, ADMIN);
 
+export interface DayTotals {
+  day: string;
+  visitors: number;
+  pageViews: number;
+  people: number;
+  joins: number;
+  roomsCreated: number;
+  edits: number;
+  chatMessages: number;
+  uploads: number;
+  publicViews: number;
+  downloads: number;
+  peakOnline: number;
+}
+export interface ActivityEvent {
+  at: number;
+  kind: "room-created" | "join" | "public-view" | "download" | "upload" | "report" | "room-deleted";
+  roomId?: string;
+  roomName?: string;
+  who?: string;
+  detail?: string;
+}
+export interface Activity {
+  days: DayTotals[];
+  events: ActivityEvent[];
+  now: { editors: number; spectators: number; rooms: number; loadedRooms: number; inUse: Array<{ id: string; name: string; editors: number; spectators: number }> };
+  startedAt: number;
+}
+export const adminActivity = (): Promise<Activity> => call("GET", "/api/admin/activity", undefined, ADMIN);
 export const adminMe = (): Promise<{ username: string }> => call("GET", "/api/admin/me", undefined, ADMIN);
 export const adminLogin = (username: string, password: string): Promise<{ username: string }> =>
   call("POST", "/api/admin/login", { username, password }, ADMIN);

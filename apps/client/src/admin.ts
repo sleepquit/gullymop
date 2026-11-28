@@ -3,6 +3,7 @@ import "@fontsource/ibm-plex-sans/600.css";
 import "./ui/theme.css";
 import {
   ApiError,
+  adminActivity,
   adminDeleteRoom,
   adminDismissReport,
   adminReports,
@@ -13,6 +14,8 @@ import {
   adminPin,
   adminRooms,
   setPublicMap,
+  type Activity,
+  type ActivityEvent,
   type Report,
   type RoomSummary,
 } from "./api";
@@ -80,6 +83,71 @@ export function mountAdmin(): void {
     const status = el("div", { class: "hint" });
     const reportBody = el("tbody");
     const reportBox = el("div", {});
+    const activityBox = el("div", { class: "activity" });
+
+    const eventText = (e: ActivityEvent): string => {
+      const room = e.roomName ? `“${e.roomName}”` : "a room";
+      switch (e.kind) {
+        case "join":
+          return `${e.who ?? "Someone"} joined ${room}${e.detail === "spectator" ? " to watch" : ""}`;
+        case "room-created":
+          return `New room ${room}${e.detail ? ` (${e.detail})` : ""}`;
+        case "public-view":
+          return `Someone looked at the public map ${room}`;
+        case "download":
+          return `Someone downloaded the public map ${room}`;
+        case "report":
+          return `Report on ${room} (${e.detail ?? "other"})`;
+        default:
+          return `${e.kind} ${room}`;
+      }
+    };
+
+    function renderActivity(a: Activity): void {
+      const week = a.days.slice(0, 7);
+      const sum = (k: keyof Activity["days"][number]): number => week.reduce((s, d) => s + (d[k] as number), 0);
+      const online = a.now.editors + a.now.spectators;
+      const cols: Array<[string, keyof Activity["days"][number], string]> = [
+        ["Visitors", "visitors", "Different addresses that opened the site"],
+        ["Page loads", "pageViews", "Times the site was opened"],
+        ["In rooms", "people", "Different addresses that joined a room"],
+        ["Joins", "joins", "Times someone joined a room"],
+        ["Most at once", "peakOnline", "Most people in rooms at the same time"],
+        ["New rooms", "roomsCreated", ""],
+        ["Edits", "edits", "Changes to maps"],
+        ["Chat", "chatMessages", "Chat messages"],
+        ["Uploads", "uploads", "Textures uploaded"],
+        ["Public views", "publicViews", "Public maps opened read only"],
+        ["Downloads", "downloads", "Public maps downloaded"],
+      ];
+      const quiet = (d: Activity["days"][number]): boolean => cols.every(([, k]) => !d[k]);
+      const shown = a.days.filter((d, i) => i < 7 || !quiet(d));
+      activityBox.replaceChildren(
+        el("h2", {}, "Activity"),
+        el(
+          "p",
+          {},
+          online ? `${online} ${online === 1 ? "person is" : "people are"} in rooms now` : "Nobody is in a room right now",
+          a.now.inUse.length ? `: ${a.now.inUse.map((r) => `${r.name} (${r.editors + r.spectators})`).join(", ")}` : "",
+          `. Last 7 days: ${sum("visitors")} visits, ${sum("joins")} room joins, ${sum("edits")} edits. Server up ${when(a.startedAt).replace(" ago", "")}.`,
+        ),
+        el(
+          "table",
+          {},
+          el("thead", {}, el("tr", {}, el("th", {}, "Day (UTC)"), ...cols.map(([h, , title]) => el("th", { title }, h)))),
+          el(
+            "tbody",
+            {},
+            ...shown.map((d) => el("tr", quiet(d) ? { class: "muted" } : {}, el("td", {}, d.day), ...cols.map(([, k]) => el("td", {}, d[k] ? String(d[k]) : "–")))),
+          ),
+        ),
+        el("h3", {}, "Recent"),
+        a.events.length
+          ? el("ul", { class: "events" }, ...a.events.slice(0, 50).map((e) => el("li", {}, el("span", { class: "sub" }, `${new Date(e.at).toLocaleString()} · `), eventText(e))))
+          : el("p", { class: "hint" }, "Nothing yet."),
+        el("p", { class: "hint" }, "Visitors are counted by a keyed hash of their address that is forgotten each day; addresses are never stored. Counts start when this version of the server was installed."),
+      );
+    }
 
     function reportRow(r: Report, rooms: RoomSummary[]): HTMLTableRowElement {
       const exists = rooms.some((x) => x.id === r.roomId);
@@ -113,7 +181,8 @@ export function mountAdmin(): void {
 
     async function load(): Promise<void> {
       try {
-        const [{ rooms }, { reports }] = await Promise.all([adminRooms(), adminReports()]);
+        const [{ rooms }, { reports }, activity] = await Promise.all([adminRooms(), adminReports(), adminActivity()]);
+        renderActivity(activity);
         reportBody.replaceChildren(...reports.map((r) => reportRow(r, rooms)));
         reportBox.hidden = reports.length === 0;
         body.replaceChildren(...rooms.map(row));
@@ -201,8 +270,10 @@ export function mountAdmin(): void {
       el(
         "div",
         { class: "dashboard" },
-        el("header", {}, el("h1", {}, "Rooms"), el("span", { class: "tag" }, `signed in as ${me}`), logout),
+        el("header", {}, el("h1", {}, "Gullymop admin"), el("span", { class: "tag" }, `signed in as ${me}`), logout),
         reportBox,
+        activityBox,
+        el("h2", {}, "Rooms"),
         el(
           "table",
           {},

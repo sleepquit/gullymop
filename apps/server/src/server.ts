@@ -14,6 +14,7 @@ import { LICENSES, licenseById } from "./licenses";
 import { RateLimiter, signAdminToken, signTicket, verifyAdminToken, verifyTicket, type Role } from "./security";
 import { attachConnection, broadcastChatRemoval, broadcastDeletedChange, broadcastReadOnly } from "./sync";
 import { REPORT_REASONS, ReportStore } from "./reports";
+import { ActivityLog } from "./activity";
 import { counters, renderMetrics } from "./metrics";
 
 export interface RunningServer {
@@ -120,6 +121,29 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
   const loginLimiter = new RateLimiter(8, 10 * 60_000);
   const reportLimiter = new RateLimiter(5, 3_600_000);
   const reports = new ReportStore(config.dataDir, config.secret);
+  const activity = new ActivityLog(config.dataDir, config.secret);
+  /** People connected to rooms now, as editors and spectators. */
+  const onlineNow = (): { editors: number; spectators: number } => {
+    let editors = 0;
+    let spectators = 0;
+    for (const r of manager.list({ includeUnlisted: true })) {
+      editors += r.editors;
+      spectators += r.spectators;
+    }
+    return { editors, spectators };
+  };
+  // Edits and chat are counted where messages arrive (sync.ts); fold them into the day's totals each minute.
+  let seenEdits = counters.edits;
+  let seenChat = counters.chatMessages;
+  const activityTimer = setInterval(() => {
+    if (counters.edits !== seenEdits) activity.count("edits", counters.edits - seenEdits);
+    if (counters.chatMessages !== seenChat) activity.count("chatMessages", counters.chatMessages - seenChat);
+    seenEdits = counters.edits;
+    seenChat = counters.chatMessages;
+    const n = onlineNow();
+    activity.online(n.editors + n.spectators);
+  }, 60_000);
+  activityTimer.unref();
   const startedAt = Date.now();
   /** Whether a name contains a word from GULLYMOP_BLOCKED_WORDS_FILE. */
   const blocked = (name: string): boolean => {
@@ -209,6 +233,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       const newHash = manager.blobs.put(body, ext);
       room.knownHashes.add(newHash);
       counters.uploads++;
+      activity.count("uploads");
       const entry = { hash: newHash, ext, bytes: body.length, by: ticket.name, at: Date.now() };
       setTextureEntry(room.doc, name, entry);
       return sendJson(res, 200, { name, ...entry });
@@ -313,6 +338,14 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     const username = requireAdmin(req);
     if (method === "GET" && path === "/api/admin/me") return sendJson(res, 200, { username });
     if (method === "GET" && path === "/api/admin/reports") return sendJson(res, 200, { reports: reports.list() });
+    if (method === "GET" && path === "/api/admin/activity") {
+      const now = onlineNow();
+      const inUse = manager
+        .list({ includeUnlisted: true })
+        .filter((r) => r.editors + r.spectators > 0)
+        .map((r) => ({ id: r.id, name: r.name, editors: r.editors, spectators: r.spectators }));
+      return sendJson(res, 200, { ...activity.summary(30), now: { ...now, rooms: manager.count, loadedRooms: manager.loadedCount, inUse }, startedAt });
+    }
     const rep = /^\/api\/admin\/reports\/([0-9a-f]{12})$/.exec(path);
     if (rep && method === "DELETE") {
       if (!reports.remove(rep[1]!)) throw new RoomError(404, "No such report.");
@@ -393,6 +426,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
 
     if (m[2]) {
       if (!license?.download) throw new RoomError(403, "The owner has not allowed downloads of this map.");
+      activity.count("downloads");
+      activity.event("download", { roomId: room.meta.id, roomName: summary.name });
       const header = [
         `// ${summary.name}`,
         ...(summary.author ? [`// By ${summary.author}`] : []),
@@ -415,6 +450,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     const textures = Object.fromEntries(
       [...textureManifest(room.doc)].map(([name, e]) => [name, { hash: e.hash, ext: e.ext }]),
     );
+    activity.count("publicViews");
+    activity.event("public-view", { roomId: room.meta.id, roomName: summary.name });
     return sendJson(res, 200, { map: summary, doc: toMapDoc(room.doc), textures });
   }
 
@@ -466,6 +503,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         mapText: typeof body["mapText"] === "string" ? body["mapText"] : undefined,
         autoNumber: body["autoNumber"] === true,
       });
+      activity.count("roomsCreated");
+      activity.event("room-created", { roomId: room.meta.id, roomName: room.meta.name, ...(typeof body["mapText"] === "string" ? { detail: "from a map file" } : {}) });
       return sendJson(res, 201, { room: manager.summary(room), ownerKey });
     }
 
@@ -504,6 +543,7 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       const reason = REPORT_REASONS.find((r) => r === body["reason"]) ?? "other";
       const text = typeof body["text"] === "string" ? body["text"].replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, 500) : "";
       counters.reports++;
+      activity.event("report", { roomId: room.meta.id, roomName: room.meta.name, detail: reason });
       reports.add({ roomId: room.meta.id, roomName: room.meta.name, reason, text, ip: clientIp(req) });
       return sendJson(res, 201, { ok: true });
     }
@@ -561,6 +601,9 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
         const name = cleanName(body["name"], "Guest", 32);
         if (blocked(name)) throw new RoomError(400, "That name is not allowed here. Pick another.");
         counters.joins++;
+        activity.join(clientIp(req), { roomId: room.meta.id, roomName: room.meta.name, who: name, detail: role });
+        const n = onlineNow();
+        activity.online(n.editors + n.spectators + 1);
         const ticket = signTicket(
           { roomId: room.meta.id, clientId, name, role, exp: Date.now() + TICKET_TTL_MS },
           config.secret,
@@ -607,6 +650,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       });
       return;
     }
+    // A page load (not a script, style or image): count a visit.
+    if ((req.method ?? "GET") === "GET" && (path === "/" || path === "/index.html" || path === "/admin" || path === "/admin.html") && config.clientDist) activity.pageView(clientIp(req));
     if (!serveStatic(config, req, res)) sendJson(res, 404, { error: "Not found." });
   });
 
@@ -644,6 +689,8 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
     config,
     manager,
     async close() {
+      clearInterval(activityTimer);
+      activity.save();
       manager.shutdown();
       for (const client of wss.clients) client.terminate();
       wss.close();

@@ -1047,6 +1047,32 @@ describe("admins", () => {
     expect(server.manager.sweepExpired(Date.now() + 30 * 86_400_000)).toEqual([room.id]);
   });
 
+  it("shows admins what happened: daily totals and recent events, kept across restarts", async () => {
+    const { cookie } = await signIn();
+    expect((await adminApi("GET", "/api/admin/activity")).status).toBe(401);
+    const { room } = await createRoom({ name: "Busy" });
+    await connected(room.id, { name: "Visitor" });
+    await fetch(url("/"));
+    const got = await adminApi("GET", "/api/admin/activity", undefined, cookie);
+    expect(got.status).toBe(200);
+    const today = got.body.days[0];
+    expect(today).toMatchObject({ roomsCreated: 1, joins: 1, people: 1 });
+    expect(got.body.days).toHaveLength(30);
+    expect(got.body.events.map((e: any) => [e.kind, e.who ?? e.roomName])).toEqual([
+      ["join", "Visitor"],
+      ["room-created", "Busy"],
+    ]);
+    expect(got.body.now.editors).toBe(1);
+    expect(JSON.stringify(got.body)).not.toMatch(/127\.0\.0\.1|::1/);
+
+    await server.close();
+    server = await startIn(dir);
+    const { cookie: cookie2 } = await signIn();
+    const again = await adminApi("GET", "/api/admin/activity", undefined, cookie2);
+    expect(again.body.days[0]).toMatchObject({ roomsCreated: 1, joins: 1 });
+    expect(again.body.events).toHaveLength(2);
+  });
+
   it("lets an admin delete any room", async () => {
     const { cookie } = await signIn();
     const { room } = await createRoom();

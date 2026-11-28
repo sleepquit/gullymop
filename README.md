@@ -314,6 +314,14 @@ sorted by activity, newest, name or size; an open public map refreshes every
 
 ### Admin
 
+The admin page (`/admin`) starts with **Activity**: who is in which room
+now, a table of the last days (visitors, page loads, people in rooms, joins,
+most people at once, new rooms, edits, chat, uploads, public map views and
+downloads; days in UTC) and a list of recent events (joins by name, new
+rooms, public views, downloads, reports). It survives restarts. Visitors are
+counted by a keyed hash of their address that is forgotten each day; no
+addresses are stored.
+
 Admins can persist rooms (so they never expire), feature or unlist public maps
 (featured maps are listed first) and delete
 any room. Accounts are created on the server, not through the website:
