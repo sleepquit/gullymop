@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gullymop viewer</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <header>
+          <h1>Gullymop</h1>
+          <span class="tag">map viewer</span>
+        </header>
+
+        <section id="load">
+          <div class="buttons">
+            <button id="open-folder" class="primary">Open game folder…</button>
+            <button id="open-files">Open files…</button>
+            <button id="demo">Demo</button>
+          </div>
+          <p class="hint">
+            Or drop a <code>.map</code>, a game folder, or a folder of textures anywhere. A folder
+            can hold <code>GameConfig.cfg</code>, <code>.fgd</code> files and textures.
+          </p>
+          <input id="folder-input" type="file" webkitdirectory hidden />
+          <input id="files-input" type="file" multiple hidden />
+
+          <label class="row">
+            Map
+            <select id="map-select" disabled></select>
+          </label>
+          <label class="check"><input id="opt-textures" type="checkbox" checked /> Use real textures</label>
+          <label class="check"><input id="opt-wire" type="checkbox" /> Wireframe</label>
+          <label class="row cut">
+            Cut
+            <input id="cut" type="range" min="0" max="1" step="1" value="1" disabled />
+          </label>
+          <div id="cut-label" class="hint"></div>
+          <button id="frame">Frame all</button>
+        </section>
+
+        <div id="messages"></div>
+
+        <section id="info"></section>
+
+        <details open>
+          <summary>Layers</summary>
+          <ul id="layers" class="list"></ul>
+        </details>
+        <details open>
+          <summary>Problems <span id="problem-count" class="count"></span></summary>
+          <ul id="problems" class="list"></ul>
+        </details>
+        <details>
+          <summary>Entities</summary>
+          <ul id="entities" class="list"></ul>
+        </details>
+
+        <footer>
+          Orbit: drag · Pan: right-drag · Zoom: wheel · Fly: W A S D, Q/E down/up, Shift faster
+        </footer>
+      </aside>
+
+      <main id="stage">
+        <div id="viewport"></div>
+        <div id="drop-overlay">Drop files or folders to load them</div>
+        <div id="empty">
+          <h2>Nothing loaded yet</h2>
+          <p>Open a game folder or a <code>.map</code> file, or try the demo.</p>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

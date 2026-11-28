@@ -5,9 +5,8 @@ in [TrenchBroom](https://trenchbroom.github.io/). Think "Google Sheets for
 TrenchBroom": several people in one room, editing the same map at once, with
 the `.map` file as the format you can always take away.
 
-> Status: early. The `mapcore` library can read and write `.map` files, compute
-> brush geometry and texture coordinates, and read FGD and `GameConfig.cfg`
-> files. There is no editor, viewer or server yet.
+> Status: early. There is a read-only 3D map viewer (`apps/client`) on top of
+> the `mapcore` library. Editing, multiplayer and the server are not built yet.
 
 ## Goals
 
@@ -28,9 +27,9 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design decisions so far.
 
 | Path | What |
 |---|---|
-| `packages/mapcore` | `.map` model, parser and serializer, brush geometry, FGD and `GameConfig.cfg` readers (TypeScript) |
+| `packages/mapcore` | `.map` model, parser and serializer, brush geometry, FGD and `GameConfig.cfg` readers, TrenchBroom layer helpers (TypeScript) |
+| `apps/client` | Browser app (Vite + three.js). Currently a read-only map viewer |
 | `apps/server` | *(planned)* room server: sync, persistence, chat, admin |
-| `apps/client` | *(planned)* browser editor |
 
 ## Development
 
@@ -41,6 +40,28 @@ pnpm install
 pnpm test        # run all tests
 pnpm typecheck
 ```
+
+### Try the viewer
+
+```sh
+pnpm --filter @gullymop/client dev
+```
+
+Open the printed address, then:
+
+- **Demo** loads a small built-in map.
+- **Open game folder…** (or drop a folder on the page) loads a `.map`, plus
+  `GameConfig.cfg`, `.fgd` files and texture images (PNG, JPG, WebP, TGA) found
+  inside it. Textures are matched by name anywhere in the folder, so it does
+  not matter whether you pick a game folder, a project root or a `textures`
+  folder. Missing textures show as colored placeholders with their name.
+- The sidebar lists layers (toggle them), geometry problems (click to jump) and
+  entities (click to jump). **Cut** hides everything above a height so you can
+  look inside rooms.
+- Controls: drag to orbit, right-drag to pan, wheel to zoom, W A S D to fly,
+  Q/E for down/up, Shift to go faster.
+
+Quake `.wad` and `.pak` texture packages are not read yet; use extracted images.
 
 ### Check your own maps
 

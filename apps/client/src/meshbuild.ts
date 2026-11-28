@@ -1,0 +1,256 @@
+import {
+  classname,
+  computeBrushGeometry,
+  faceTexCoords,
+  flattenEntityDef,
+  getProperty,
+  resolveTbLayers,
+  type Bounds,
+  type BrushProblemCode,
+  type EntityIndex,
+  type MapDoc,
+  type TbLayer,
+  type TextureSize,
+  type Vec3,
+} from "@gullymop/mapcore";
+
+/**
+ * Pure (no WebGL) conversion of a map into render-ready triangle buffers,
+ * grouped by layer and texture so layers can be toggled and each texture
+ * becomes one draw call.
+ */
+
+/** Faces with vertices beyond this are treated as unbounded and not drawn. */
+const DRAW_LIMIT = 1e5;
+
+export interface TextureBatch {
+  texture: string;
+  /** xyz per vertex, three vertices per triangle. */
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+}
+
+export interface PointMarker {
+  entityIndex: number;
+  classname: string;
+  origin: Vec3;
+  size: { min: Vec3; max: Vec3 };
+  /** 0..1 */
+  color: [number, number, number];
+  layerId: string;
+}
+
+export interface ProblemEntry {
+  entityIndex: number;
+  primitiveIndex: number;
+  classname: string;
+  layerId: string;
+  codes: BrushProblemCode[];
+  messages: string[];
+  center: Vec3 | null;
+}
+
+export interface SceneStats {
+  entities: number;
+  brushes: number;
+  faces: number;
+  triangles: number;
+  invalidBrushes: number;
+  /** Primitives we preserve but do not draw (patches, brush primitives). */
+  opaquePrimitives: number;
+}
+
+export interface BuiltScene {
+  layers: TbLayer[];
+  batches: Map<string, TextureBatch[]>;
+  points: PointMarker[];
+  problems: ProblemEntry[];
+  bounds: Bounds | null;
+  /** Bounds of each entity that has geometry or an origin, by entity index. */
+  entityBounds: Map<number, Bounds>;
+  stats: SceneStats;
+}
+
+export interface BuildInput {
+  doc: MapDoc;
+  /** Pixel size of a texture; placeholders can report any nominal size. */
+  sizeOf: (texture: string) => TextureSize;
+  entityDefs?: EntityIndex;
+  defaultColor?: [number, number, number];
+}
+
+export function collectTextureNames(doc: MapDoc): string[] {
+  const names = new Set<string>();
+  for (const e of doc.entities) {
+    for (const p of e.primitives) {
+      if (p.kind === "brush") for (const f of p.faces) names.add(f.texture);
+    }
+  }
+  return [...names];
+}
+
+interface Accumulator {
+  positions: number[];
+  normals: number[];
+  uvs: number[];
+}
+
+function isHelperEntity(type: string | undefined): boolean {
+  return type === "_tb_layer" || type === "_tb_group";
+}
+
+function parseOrigin(value: string | undefined): Vec3 | null {
+  if (value === undefined) return null;
+  const n = value.trim().split(/\s+/).map(Number);
+  return n.length >= 3 && n.slice(0, 3).every(Number.isFinite) ? [n[0]!, n[1]!, n[2]!] : null;
+}
+
+function grow(bounds: Bounds | null, p: Vec3): Bounds {
+  if (!bounds) return { min: [...p], max: [...p] };
+  return {
+    min: [Math.min(bounds.min[0], p[0]), Math.min(bounds.min[1], p[1]), Math.min(bounds.min[2], p[2])],
+    max: [Math.max(bounds.max[0], p[0]), Math.max(bounds.max[1], p[1]), Math.max(bounds.max[2], p[2])],
+  };
+}
+
+export function buildScene(input: BuildInput): BuiltScene {
+  const { doc, sizeOf, entityDefs } = input;
+  const defaultColor = input.defaultColor ?? [0.6, 0.6, 0.6];
+  const { layers, entityLayer } = resolveTbLayers(doc);
+
+  const acc = new Map<string, Map<string, Accumulator>>();
+  const points: PointMarker[] = [];
+  const problems: ProblemEntry[] = [];
+  const stats: SceneStats = {
+    entities: 0,
+    brushes: 0,
+    faces: 0,
+    triangles: 0,
+    invalidBrushes: 0,
+    opaquePrimitives: 0,
+  };
+  let bounds: Bounds | null = null;
+  const entityBounds = new Map<number, Bounds>();
+  const growEntity = (index: number, p: Vec3): void => {
+    entityBounds.set(index, grow(entityBounds.get(index) ?? null, p));
+  };
+
+  const batchFor = (layerId: string, texture: string): Accumulator => {
+    let perLayer = acc.get(layerId);
+    if (!perLayer) acc.set(layerId, (perLayer = new Map()));
+    let a = perLayer.get(texture);
+    if (!a) perLayer.set(texture, (a = { positions: [], normals: [], uvs: [] }));
+    return a;
+  };
+
+  doc.entities.forEach((entity, entityIndex) => {
+    const type = getProperty(entity, "_tb_type");
+    const name = classname(entity) ?? "(no classname)";
+    const layerId = entityLayer[entityIndex]!;
+    if (!isHelperEntity(type)) stats.entities++;
+
+    entity.primitives.forEach((prim, primitiveIndex) => {
+      if (prim.kind === "opaque") {
+        stats.opaquePrimitives++;
+        return;
+      }
+      stats.brushes++;
+      stats.faces += prim.faces.length;
+      const geometry = computeBrushGeometry(prim);
+
+      geometry.faces.forEach((fg, faceIndex) => {
+        const face = prim.faces[faceIndex]!;
+        const plane = fg.plane;
+        if (!plane || fg.vertices.length < 3) return;
+        if (fg.vertices.some((v) => Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) > DRAW_LIMIT)) {
+          return;
+        }
+        const size = sizeOf(face.texture);
+        const a = batchFor(layerId, face.texture);
+        const uv = fg.vertices.map((v) => {
+          const [s, t] = faceTexCoords(face, plane.normal, v, size);
+          // Map `t` grows downward; with flipped image uploads that is -v.
+          return [s, -t] as const;
+        });
+        const push = (i: number): void => {
+          const v = fg.vertices[i]!;
+          a.positions.push(v[0], v[1], v[2]);
+          a.normals.push(plane.normal[0], plane.normal[1], plane.normal[2]);
+          a.uvs.push(uv[i]![0], uv[i]![1]);
+        };
+        for (let i = 1; i < fg.vertices.length - 1; i++) {
+          push(0);
+          push(i);
+          push(i + 1);
+          stats.triangles++;
+        }
+      });
+
+      for (const v of geometry.vertices) {
+        if (Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) <= DRAW_LIMIT) {
+          bounds = grow(bounds, v);
+          growEntity(entityIndex, v);
+        }
+      }
+
+      if (!geometry.valid) {
+        stats.invalidBrushes++;
+        const finite = geometry.vertices.filter(
+          (v) => Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])) <= DRAW_LIMIT,
+        );
+        const center: Vec3 | null = finite.length
+          ? [
+              finite.reduce((s, v) => s + v[0], 0) / finite.length,
+              finite.reduce((s, v) => s + v[1], 0) / finite.length,
+              finite.reduce((s, v) => s + v[2], 0) / finite.length,
+            ]
+          : null;
+        problems.push({
+          entityIndex,
+          primitiveIndex,
+          classname: name,
+          layerId,
+          codes: [...new Set(geometry.problems.map((p) => p.code))],
+          messages: [...new Set(geometry.problems.map((p) => p.message))],
+          center,
+        });
+      }
+    });
+
+    // Point entities: anything with an origin and no brushes.
+    if (entity.primitives.length === 0 && !isHelperEntity(type) && name !== "worldspawn") {
+      const origin = parseOrigin(getProperty(entity, "origin"));
+      if (origin) {
+        const def = entityDefs ? flattenEntityDef(entityDefs, name) : undefined;
+        points.push({
+          entityIndex,
+          classname: name,
+          origin,
+          size: def?.size ?? { min: [-8, -8, -8], max: [8, 8, 8] },
+          color: def?.color ?? defaultColor,
+          layerId,
+        });
+        bounds = grow(bounds, origin);
+        const size = def?.size ?? { min: [-8, -8, -8] as Vec3, max: [8, 8, 8] as Vec3 };
+        growEntity(entityIndex, [origin[0] + size.min[0], origin[1] + size.min[1], origin[2] + size.min[2]]);
+        growEntity(entityIndex, [origin[0] + size.max[0], origin[1] + size.max[1], origin[2] + size.max[2]]);
+      }
+    }
+  });
+
+  const batches = new Map<string, TextureBatch[]>();
+  for (const [layerId, perTexture] of acc) {
+    batches.set(
+      layerId,
+      [...perTexture].map(([texture, a]) => ({
+        texture,
+        positions: new Float32Array(a.positions),
+        normals: new Float32Array(a.normals),
+        uvs: new Float32Array(a.uvs),
+      })),
+    );
+  }
+
+  return { layers, batches, points, problems, bounds, entityBounds, stats };
+}
