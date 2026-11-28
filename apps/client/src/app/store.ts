@@ -113,6 +113,9 @@ export const maximized = signal<PaneKind | null>(null);
 export const focusedPane = signal<PaneKind>("3d");
 export const showTextures = signal<boolean>(stored("showTextures", true));
 export const showFaces = signal<boolean>(stored("showFaces", true));
+export type LinkDisplay = "all" | "selected" | "none";
+/** Entity link lines: every link, only those connected to the selection, or none. */
+export const linkDisplay = signal<LinkDisplay>(stored("linkDisplay", "selected"));
 export const inspectorTab = signal<InspectorTab>("entity");
 /** Active tab of the left dock (tabs can be moved to either side). */
 export const leftTab = signal<InspectorTab>("map");

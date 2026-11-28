@@ -3,6 +3,7 @@ import { CYCLES, GRID_SIZES, type LayoutCount, type PaneKind } from "../views";
 import * as C from "./controller";
 import * as E from "./edit";
 import * as F from "./faces";
+import * as L from "./links";
 import * as O from "./organize";
 import * as Sh from "./shape";
 import * as S from "./store";
@@ -201,6 +202,14 @@ const list: Action[] = [
   { id: "view.hide", label: "Hide", keys: ["Ctrl+Alt+I"], run: () => O.hideSelection(), enabled: hasSelection, hint: "For you only; others still see it" },
   { id: "view.showAll", label: "Show All", keys: ["Ctrl+Shift+I"], run: () => O.showAll(), enabled: () => S.hiddenObjects.value.size > 0 },
   { id: "view.showTextures", label: "Show Textures", run: () => C.setShowTextures(!S.showTextures.value), checked: () => S.showTextures.value },
+  ...(["all", "selected", "none"] as const).map(
+    (m): Action => ({
+      id: `view.links.${m}`,
+      label: { all: "Show All Links", selected: "Show Links of Selection", none: "Hide Links" }[m],
+      run: () => L.setLinkDisplay(m),
+      checked: () => S.linkDisplay.value === m,
+    }),
+  ),
   { id: "view.showFaces", label: "Show Faces", run: () => C.setShowFaces(!S.showFaces.value), checked: () => S.showFaces.value },
   { id: "view.toolbar", label: "Toggle Toolbar", keys: ["Ctrl+Alt+T"], run: () => toggle(S.showToolbar, "showToolbar"), checked: () => S.showToolbar.value },
   { id: "view.info", label: "Toggle Info Panel", keys: ["Ctrl+4"], run: () => toggle(S.showInfo, "showInfo"), checked: () => S.showInfo.value },
@@ -368,6 +377,7 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
       "-",
       "view.showTextures",
       "view.showFaces",
+      { title: "Entity Links", items: ["view.links.all", "view.links.selected", "view.links.none"] },
       "-",
       "view.tab.map",
       "view.tab.entity",

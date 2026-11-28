@@ -24,7 +24,7 @@ import {
 } from "../objects";
 import { emptySelection, getOpenGroups, isContainerEntity, isEmpty, movableIds, type Selection } from "../selection";
 import { VIEW_AXES, axisVector, nextGrid, snap, type PaneKind } from "../views";
-import { selectionBounds, setSelection, updateHighlights, viewer } from "./controller";
+import { selectionBounds, setSelection, settleUndoSelection, updateHighlights, viewer } from "./controller";
 import { applyTextureToFaces } from "./faces";
 import { newObjectTarget } from "./organize";
 import * as S from "./store";
@@ -443,10 +443,12 @@ export function applyTexture(name: string): void {
 
 export function undo(): void {
   S.session.value?.undo.undo();
+  settleUndoSelection();
 }
 
 export function redo(): void {
   S.session.value?.undo.redo();
+  settleUndoSelection();
 }
 
 /** The 2D depth for new brushes: the last selection's extent along the view's normal (TrenchBroom). */

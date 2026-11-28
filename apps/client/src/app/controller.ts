@@ -201,11 +201,55 @@ function applyDoc(doc: MapDoc, keepCamera: boolean): void {
     S.currentDoc.value = doc;
     S.built.value = scene;
     S.hiddenLayers.value = hidden;
-    S.selection.value = pruneSelection(doc, S.selection.value);
+    const restore = pendingSelection;
+    pendingSelection = null;
+    S.selection.value = pruneSelection(doc, restore?.objects ?? S.selection.value);
+    if (restore) {
+      const brushIds = new Set(doc.entities.flatMap((e) => e.primitives.map((p) => p.id)));
+      S.faceSelection.value = new Set([...restore.faces].filter((k) => brushIds.has(k.split("/")[0]!)));
+    }
   });
   viewer.setContent(scene, textures, hidden, { keepCamera });
   viewer.setWireframe(!S.showFaces.value);
   updateHighlights();
+}
+
+/**
+ * Undo and redo bring back the selection that went with the step: every step
+ * remembers the selection from just before its first change, and popping it
+ * restores that once the view has been rebuilt. (A redo step is recorded while
+ * undoing, so it remembers the selection to return to on redo.)
+ */
+interface SavedSelection {
+  objects: Selection;
+  faces: Set<string>;
+}
+let pendingSelection: SavedSelection | null = null;
+function trackUndoSelection(session: Session): void {
+  let before: SavedSelection | null = null;
+  const snapshot = (): SavedSelection => ({
+    objects: { entities: new Set(S.selection.value.entities), brushes: new Set(S.selection.value.brushes) },
+    faces: new Set(S.faceSelection.value),
+  });
+  session.doc.on("beforeTransaction", (tr: { local: boolean }) => {
+    if (tr.local) before = snapshot();
+  });
+  session.undo.on("stack-item-added", (e: { stackItem: { meta: Map<string, unknown> } }) => {
+    if (before && !e.stackItem.meta.has("selection")) e.stackItem.meta.set("selection", before);
+  });
+  session.undo.on("stack-item-popped", (e: { stackItem: { meta: Map<string, unknown> } }) => {
+    const saved = e.stackItem.meta.get("selection") as SavedSelection | undefined;
+    if (saved) pendingSelection = saved;
+  });
+}
+
+/** After undo or redo: if nothing changed (so no rebuild is coming), restore the selection now. */
+export function settleUndoSelection(): void {
+  if (!pendingSelection || rebuildQueued || rebuilding) return;
+  const doc = S.currentDoc.value;
+  const saved = pendingSelection;
+  pendingSelection = null;
+  if (doc) setSelection(pruneSelection(doc, saved.objects));
 }
 
 /** Rebuilds the view from the shared document, at most once per frame, never overlapping. */
@@ -440,6 +484,7 @@ export async function joinRoomById(id: string, password: string | undefined, spe
       S.lobbyMessage.value = "";
     });
     joined.onDoc = queueRebuild;
+    trackUndoSelection(joined);
     joined.onPeers = updatePeers;
     joined.onState = () => {
       S.connection.value = joined.state === "connected" ? (joined.ready ? "connected" : "loading") : joined.state;
