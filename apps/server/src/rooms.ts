@@ -130,6 +130,7 @@ export class RoomManager {
   private rooms = new Map<string, Room>();
   private saveTimers = new Map<string, NodeJS.Timeout>();
   readonly blobs: BlobStore;
+  private closed = false;
   private sweeper: NodeJS.Timeout | undefined;
 
   constructor(private config: ServerConfig) {
@@ -169,10 +170,14 @@ export class RoomManager {
   }
 
   private scheduleSave(room: Room): void {
-    if (this.saveTimers.has(room.meta.id)) return;
+    if (this.closed || this.saveTimers.has(room.meta.id)) return;
     const timer = setTimeout(() => {
       this.saveTimers.delete(room.meta.id);
-      this.saveNow(room);
+      try {
+        this.saveNow(room);
+      } catch (e) {
+        console.error(`Could not save room ${room.meta.id}:`, e);
+      }
     }, 1500);
     timer.unref();
     this.saveTimers.set(room.meta.id, timer);
@@ -326,6 +331,12 @@ export class RoomManager {
     if (this.sweeper) clearInterval(this.sweeper);
     for (const room of this.rooms.values()) {
       this.saveNow(room);
+    }
+    // From here on nothing is written (closing connections would otherwise schedule new saves).
+    this.closed = true;
+    for (const timer of this.saveTimers.values()) clearTimeout(timer);
+    this.saveTimers.clear();
+    for (const room of this.rooms.values()) {
       for (const ws of room.conns.keys()) ws.close(1001, "server shutting down");
     }
   }
