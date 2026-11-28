@@ -19,6 +19,8 @@ export interface PresenceState {
   user: { name: string; color: string; clientId: string };
   camera?: { position: [number, number, number]; direction: [number, number, number] };
   selection?: { entities: string[]; brushes: string[] };
+  /** Ids of what this person is dragging right now (a soft claim). */
+  busy?: string[];
 }
 
 export interface DeletedItem {
@@ -38,6 +40,7 @@ export interface Peer {
   color: string;
   camera?: PresenceState["camera"];
   selection?: PresenceState["selection"];
+  busy?: string[];
 }
 
 /**
@@ -187,8 +190,16 @@ export class Session {
     this.provider.awareness.setLocalState(this.presence);
   }
 
+  /** Tells others what you are dragging (null when you let go). */
+  setBusy(ids: string[] | null): void {
+    const { busy: _old, ...rest } = this.presence;
+    this.presence = ids && ids.length ? { ...rest, busy: ids.slice(0, 200) } : rest;
+    this.provider.awareness.setLocalState(this.presence);
+  }
+
   setSelection(entities: string[], brushes: string[]): void {
-    this.presence = { ...this.presence, selection: { entities, brushes } };
+    // Others see up to 1,000 selected things (presence stays small).
+    this.presence = { ...this.presence, selection: { entities: entities.slice(0, 1000), brushes: brushes.slice(0, Math.max(0, 1000 - entities.length)) } };
     this.provider.awareness.setLocalState(this.presence);
   }
 
@@ -208,6 +219,7 @@ export class Session {
         color: s.user.color,
         ...(s.camera ? { camera: s.camera } : {}),
         ...(s.selection ? { selection: s.selection } : {}),
+        ...(Array.isArray(s.busy) ? { busy: s.busy } : {}),
       });
     }
     return out;

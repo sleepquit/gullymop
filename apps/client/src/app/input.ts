@@ -1,5 +1,5 @@
 import { facePolygons, getProperty, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
-import { emptySelection, isContainerEntity, selectionTarget, type Selection } from "../selection";
+import { emptySelection, expandSelection, isContainerEntity, selectionTarget, type Selection } from "../selection";
 import type { PickHit, PaneRect } from "../viewer";
 import { VIEW_AXES, boxFromDrag, projectedArea, restrictToDominantAxis, snap, type PaneKind, type View2D } from "../views";
 import { mapContextItems, ui } from "./actions";
@@ -197,6 +197,32 @@ function extrudeDistance(d: Extract<Drag, { kind: "extrude" }>, x: number, y: nu
   return (p[0] - d.origin[0]) * d.normal[0] + (p[1] - d.origin[1]) * d.normal[1] + (p[2] - d.origin[2]) * d.normal[2];
 }
 
+// ---- soft claims ---------------------------------------------------------------------------
+
+/** Everything the selection moves, by id. */
+function selectedIds(): string[] {
+  const doc = S.currentDoc.value;
+  if (!doc) return [];
+  const sel = expandSelection(doc, S.selection.value);
+  const ids = [...sel.entities, ...sel.brushes];
+  for (const e of doc.entities) if (sel.entities.has(e.id)) for (const p of e.primitives) ids.push(p.id);
+  return ids;
+}
+
+/** If someone else is dragging any of these, says who (and tells you) and returns true. */
+function claimedBy(ids: string[]): boolean {
+  const wanted = new Set(ids);
+  const peer = S.peers.value.find((p) => p.busy?.some((id) => wanted.has(id)));
+  if (!peer) return false;
+  S.notify("info", `${peer.name} is moving that right now.`);
+  return true;
+}
+
+/** While a drag changes things, others see what you hold. */
+function claim(ids: string[] | null): void {
+  S.session.value?.setBusy(ids);
+}
+
 // ---- left drags -------------------------------------------------------------------------
 
 /** Starts a left-button drag once the mouse has moved far enough. */
@@ -208,6 +234,7 @@ function beginLeftDrag(e: PointerEvent): Drag | null {
 
   if (press.shift && S.canEdit.value) {
     const target = extrudeTarget(pane, press.x, press.y);
+    if (target && claimedBy([target.brush.id])) return null;
     if (target) {
       return {
         kind: "extrude",
@@ -231,6 +258,8 @@ function beginLeftDrag(e: PointerEvent): Drag | null {
 
   if (hit && isSelected(hit)) {
     if (!S.canEdit.value) return null;
+    // Someone else is dragging this right now: leave it to them (a copy is fine).
+    if (!press.ctrl && claimedBy(selectedIds())) return null;
     if (pane.kind === "3d") {
       const [fx, fy] = viewer.horizontalForward();
       return {
@@ -306,6 +335,7 @@ function updateMove(d: Extract<Drag, { kind: "move" }>, e: PointerEvent): void {
     startUndoGroup();
     if (d.duplicate) E.duplicateForDrag();
     d.started = true;
+    claim(selectedIds());
   }
   d.applied = target;
   E.moveSelection(delta);
@@ -360,6 +390,7 @@ function updateExtrude(d: Extract<Drag, { kind: "extrude" }>, e: PointerEvent): 
     if (!d.started) {
       startUndoGroup();
       d.started = true;
+      claim([d.original.id]);
     }
     if (Sh.slideFace(d.original, d.faceId, delta)) d.appliedDelta = delta.join(",");
     return;
@@ -371,6 +402,7 @@ function updateExtrude(d: Extract<Drag, { kind: "extrude" }>, e: PointerEvent): 
   if (!d.started) {
     startUndoGroup();
     d.started = true;
+    claim([d.original.id, d.slabId]);
   }
   const ok = d.mode === "split" ? Sh.extrudeSplit(d.original, d.entityId, d.faceId, dist, d.slabId) : Sh.extrude(d.original, d.faceId, dist);
   if (ok) d.applied = dist;
@@ -386,6 +418,7 @@ function endDrag(commit: boolean): void {
     return;
   }
   if ((d.kind === "move" || d.kind === "extrude") && d.started) {
+    claim(null);
     const session = S.session.value;
     if (session) {
       if (!commit) session.undo.undo();

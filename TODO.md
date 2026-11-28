@@ -38,8 +38,8 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Collaboration and history
 
-- Concurrent moves of the same brush are last writer wins; consider a soft
-  claim while dragging.
+- Soft claims cover moving and extruding; tools (vertex, clip, ...) and
+  keyboard moves are still last writer wins.
 - History: "revert by person", timeline overlay.
 - Export bundles (map + textures + config) and an "unexported changes" warning
   on leaving.

@@ -215,6 +215,11 @@ Browsers keep Ctrl+T and Ctrl+Page Up/Down for their own tabs, so those
 commands also have Alt+T and Ctrl+Alt+Page Up/Down; in full screen (the
 button at the right of the title bar) the TrenchBroom keys work as well.
 
+**Soft claims.** While you drag something (move or extrude), others see
+that it is yours for the moment: if they grab the same thing they are told
+who is moving it instead of fighting over it. Copies (Ctrl + drag) are always
+fine.
+
 **Presence.** Collaborators appear as ghosts in 3D and as dots with a facing
 marker and name in the 2D views; their selections are outlined in their color
 (never red, which is yours). The Room tab lists who is here.

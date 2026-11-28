@@ -28,7 +28,8 @@ function send(ws: WebSocket, message: Uint8Array): void {
   });
 }
 
-const MAX_PRESENCE_BYTES = 4096;
+/** Presence holds a camera, a selection (up to 1,000 ids) and what is being dragged. */
+const MAX_PRESENCE_BYTES = 64 * 1024;
 const COLOR = /^#[0-9a-fA-F]{3,8}$/;
 
 /**
