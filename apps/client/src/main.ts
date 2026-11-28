@@ -84,6 +84,11 @@ let session: Session | undefined;
 let selection: Selection = emptySelection();
 let idleDays = 7;
 let isAdmin = false;
+/** Looking at a map on this computer, outside any room. */
+let localMode = false;
+/** A room link in the address is being joined, so the lobby should not flash up. */
+let bootJoin = /#room=[A-Za-z0-9]+/.test(location.hash);
+let pendingFocusRoom: string | undefined;
 let rebuildQueued = false;
 let rebuilding = false;
 let firstRoomBuild = true;
@@ -271,6 +276,10 @@ async function addEntries(entries: VFile[]): Promise<void> {
   const had = new Set(vfs.find(/\.map$/i).map((p) => p.toLowerCase()));
   vfs.add(entries);
   demoMode = false;
+  if (!session) {
+    localMode = true;
+    updateView();
+  }
   const maps = vfs.find(/\.map$/i);
   const fresh = maps.filter((m) => !had.has(m.toLowerCase()));
   if (fresh.length > 0) selectedMap = fresh[0];
@@ -430,6 +439,10 @@ for (const id of ["folder-input", "files-input"]) {
 }
 
 async function loadDemo(): Promise<void> {
+  if (!session) {
+    localMode = true;
+    updateView();
+  }
   demoMode = true;
   selectedMap = undefined;
   await refreshMap();
@@ -600,9 +613,8 @@ $("chat-form").addEventListener("submit", (e) => {
 
 function renderRoomStatus(): void {
   const inRoom = session !== undefined;
-  $("lobby").classList.toggle("hidden", inRoom);
   $("inroom").classList.toggle("hidden", !inRoom);
-  $("load").classList.toggle("hidden", false);
+  updateView();
   if (!session) return;
   const state =
     session.state === "connected" ? (session.ready ? "connected" : "loading…") : session.state === "connecting" ? "connecting…" : "offline — reconnecting";
@@ -650,8 +662,45 @@ async function joinRoomById(id: string, password: string | undefined, spectate =
     render();
   } catch (e) {
     const text = e instanceof ApiError ? e.message : errorText(e);
-    mapMessages = [{ level: "error", text }];
-    render();
+    if (e instanceof ApiError && e.status === 401 && !password) {
+      pendingFocusRoom = id;
+      showLobbyMessage("That room needs a password. Enter it on the room's card below.");
+    } else {
+      showLobbyMessage(text);
+    }
+  } finally {
+    bootJoin = false;
+    updateView();
+    void refreshRoomList();
+  }
+}
+
+function showLobbyMessage(text: string): void {
+  const box = $("lobby-msg");
+  box.textContent = text;
+  box.classList.toggle("hidden", text === "");
+  if (lobbyVisible()) return;
+  mapMessages = [{ level: "error", text }];
+  render();
+}
+
+function lobbyVisible(): boolean {
+  return !session && !localMode && !bootJoin;
+}
+
+let lobbyTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Shows the lobby page, or the editor, depending on where the user is. */
+function updateView(): void {
+  const lobby = lobbyVisible();
+  $("lobby-page").classList.toggle("hidden", !lobby);
+  $("back-lobby").classList.toggle("hidden", !(localMode && !session));
+  $("local-share").classList.toggle("hidden", !(localMode && !session));
+  if (lobby && !lobbyTimer) {
+    lobbyTimer = setInterval(() => void refreshRoomList(), 5000);
+  } else if (!lobby && lobbyTimer) {
+    clearInterval(lobbyTimer);
+    lobbyTimer = undefined;
   }
 }
 
@@ -672,6 +721,8 @@ function leaveRoom(): void {
   currentDoc = undefined;
   viewer.clear();
   history.replaceState(null, "", location.pathname + location.search);
+  localMode = false;
+  showLobbyMessage("");
   renderRoomStatus();
   renderInspector();
   void refreshMap();
@@ -679,30 +730,74 @@ function leaveRoom(): void {
 
 async function refreshRoomList(): Promise<void> {
   const list = $("room-list");
+  // Do not rebuild the cards while someone is typing a password into one.
+  if (list.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return;
   try {
     const { rooms } = await listRooms();
     list.replaceChildren(
-      ...(rooms.length === 0 ? [li("empty", "No open rooms yet")] : rooms.map(roomRow)),
+      ...(rooms.length === 0
+        ? [li("room-empty", "No open rooms yet. Create the first one!")]
+        : rooms.map(roomCard)),
     );
+    if (pendingFocusRoom && lobbyVisible()) {
+      const input = list.querySelector<HTMLInputElement>(`li[data-room="${pendingFocusRoom}"] input`);
+      input?.focus();
+      pendingFocusRoom = undefined;
+    }
   } catch (e) {
-    list.replaceChildren(li("bad", errorText(e)));
+    list.replaceChildren(li("room-empty", `Could not load rooms: ${errorText(e)}`));
   }
 }
 
-function roomRow(room: RoomSummary): HTMLLIElement {
+const daysFrom = (ms: number): string => {
+  const days = Math.max(0, Math.ceil((ms - Date.now()) / 86_400_000));
+  return days <= 1 ? "expires within a day" : `expires in ${days} days`;
+};
+
+function roomCard(room: RoomSummary): HTMLLIElement {
   const full = room.editors >= room.maxEditors;
-  const item = li(
-    "clickable",
-    span("name", `${room.pinned ? "📌 " : ""}${room.hasPassword ? "🔒 " : ""}${room.name}`),
-    span("sub", `${room.editors}/${room.maxEditors}${room.spectators ? ` +${room.spectators}` : ""}${full ? " full" : ""}`),
-  );
-  item.dataset["room"] = room.id;
-  item.title = full ? "Full: you would join as a spectator" : "Join this room";
-  item.addEventListener("click", () => {
-    const pw = $<HTMLInputElement>("join-password").value;
-    void joinRoomById(room.id, pw || undefined, full);
+  const badges = [room.pinned ? "📌 persisted" : "", room.hasPassword ? "🔒 password" : ""].filter(Boolean);
+  const meta = [
+    `${room.editors}/${room.maxEditors} editing${room.spectators ? ` · ${room.spectators} watching` : ""}`,
+    room.format === "valve" ? "Valve 220" : "Standard",
+    `active ${timeAgo(room.lastActivity)}`,
+    room.expiresAt === null ? "never expires" : daysFrom(room.expiresAt),
+  ];
+  const top = li("room-card");
+  top.dataset["room"] = room.id;
+  const head = document.createElement("div");
+  head.className = "top";
+  head.append(span("title", room.name), ...badges.map((b) => span("badge", b)));
+  const info = span("meta", meta.join(" · "));
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  const password = Object.assign(document.createElement("input"), {
+    type: "password",
+    placeholder: "Password",
+    autocomplete: "off",
   });
-  return item;
+  const join = (spectate: boolean): void => void joinRoomById(room.id, password.value || undefined, spectate);
+  password.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") join(full);
+  });
+  const main = Object.assign(document.createElement("button"), {
+    textContent: full ? "Join as spectator" : "Join",
+    className: "primary small",
+  });
+  main.addEventListener("click", () => join(full));
+  const watch = Object.assign(document.createElement("button"), {
+    textContent: "Watch",
+    className: "small",
+    title: "Look around without taking an editor seat",
+  });
+  watch.addEventListener("click", () => join(true));
+  if (room.hasPassword) actions.append(password);
+  actions.append(main);
+  if (!full) actions.append(watch);
+
+  top.append(head, info, actions);
+  return top;
 }
 
 async function refreshRoomInfo(): Promise<void> {
@@ -729,33 +824,87 @@ $("persist").addEventListener("change", async (e) => {
 });
 
 $("rooms-refresh").addEventListener("click", () => void refreshRoomList());
+$("room-start").addEventListener("change", (e) => {
+  $("room-map-file").classList.toggle("hidden", (e.target as HTMLSelectElement).value !== "file");
+});
+
+interface NewRoom {
+  name?: string;
+  password?: string;
+  maxEditors?: number;
+  listed?: boolean;
+  mapText?: string;
+}
+
+/** Creates a room on the server and joins it. */
+async function startRoom(input: NewRoom): Promise<void> {
+  const { room, ownerKey } = await createRoom({
+    name: input.name?.trim() || `${displayName()}'s room`,
+    ...(input.password ? { password: input.password } : {}),
+    ...(input.maxEditors ? { maxEditors: input.maxEditors } : {}),
+    ...(input.listed === false ? { listed: false } : {}),
+    ...(input.mapText ? { mapText: input.mapText } : {}),
+  });
+  try {
+    localStorage.setItem(`gullymop.owner.${room.id}`, ownerKey);
+  } catch {
+    /* private mode */
+  }
+  await joinRoomById(room.id, input.password || undefined);
+}
+
 $("room-create").addEventListener("click", async () => {
   const button = $<HTMLButtonElement>("room-create");
   button.disabled = true;
+  showLobbyMessage("");
   try {
-    const password = $<HTMLInputElement>("room-password").value;
     const max = Number($<HTMLInputElement>("room-max").value);
-    const mapText = currentDoc && !session ? serializeMap(currentDoc) : undefined;
-    const { room, ownerKey } = await createRoom({
-      name: $<HTMLInputElement>("room-name").value.trim() || `${displayName()}'s room`,
-      ...(password ? { password } : {}),
+    let mapText: string | undefined;
+    if ($<HTMLSelectElement>("room-start").value === "file") {
+      const file = $<HTMLInputElement>("room-map-file").files?.[0];
+      if (!file) throw new Error("Choose a .map file to start from, or pick the blank starter map.");
+      mapText = await file.text();
+    }
+    await startRoom({
+      name: $<HTMLInputElement>("room-name").value,
+      password: $<HTMLInputElement>("room-password").value,
       ...(Number.isFinite(max) && max > 0 ? { maxEditors: max } : {}),
       ...(!$<HTMLInputElement>("room-listed").checked && !$("listed-row").classList.contains("hidden") ? { listed: false } : {}),
       ...(mapText ? { mapText } : {}),
     });
-    try {
-      localStorage.setItem(`gullymop.owner.${room.id}`, ownerKey);
-    } catch {
-      /* private mode */
-    }
-    await joinRoomById(room.id, password || undefined);
   } catch (e) {
-    mapMessages = [{ level: "error", text: e instanceof ApiError ? e.message : errorText(e) }];
-    render();
+    showLobbyMessage(e instanceof ApiError ? e.message : errorText(e));
   } finally {
     button.disabled = false;
   }
 });
+
+$("share-local").addEventListener("click", async () => {
+  if (!currentDoc || session) {
+    notify("info", "Open a map first, then start a room with it.");
+    return;
+  }
+  const button = $<HTMLButtonElement>("share-local");
+  button.disabled = true;
+  try {
+    await startRoom({ mapText: serializeMap(currentDoc) });
+  } catch (e) {
+    notify("error", e instanceof ApiError ? e.message : errorText(e));
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("open-viewer").addEventListener("click", () => {
+  localMode = true;
+  updateView();
+});
+$("back-lobby").addEventListener("click", () => {
+  localMode = false;
+  updateView();
+  void refreshRoomList();
+});
+
 $("leave").addEventListener("click", () => {
   leaveRoom();
   void refreshRoomList();
@@ -1435,6 +1584,7 @@ void (async () => {
   try {
     const cfg = await getServerConfig();
     idleDays = cfg.idleDays;
+    $("lobby-days").textContent = `${cfg.idleDays} day${cfg.idleDays === 1 ? "" : "s"}`;
     $("listed-row").classList.toggle("hidden", !cfg.allowUnlisted);
   } catch {
     /* no server: viewer-only mode */
@@ -1449,12 +1599,18 @@ void (async () => {
   void refreshRoomList();
   const m = /#room=([A-Za-z0-9]+)/.exec(location.hash);
   if (m) await joinRoomById(m[1]!, undefined);
+  bootJoin = false;
+  updateView();
 })();
 
 // Pasting a room link into a tab that is already open joins that room.
 window.addEventListener("hashchange", () => {
   const id = /#room=([A-Za-z0-9]+)/.exec(location.hash)?.[1];
-  if (id && id !== session?.roomId) void joinRoomById(id, undefined);
+  if (id && id !== session?.roomId) {
+    bootJoin = true;
+    updateView();
+    void joinRoomById(id, undefined);
+  }
 });
 
 // Hooks for automated checks and the browser console.
@@ -1462,5 +1618,6 @@ Object.assign(window, {
   __gullymop: { viewer, loadDemo, addEntries, getBuilt: () => built, getSession: () => session, getSelection: () => selection, textures },
 });
 
+updateView();
 render();
 if (new URLSearchParams(location.search).has("demo")) void loadDemo();

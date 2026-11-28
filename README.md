@@ -71,9 +71,7 @@ pnpm --filter @gullymop/server dev      # http://localhost:8787
 pnpm --filter @gullymop/client dev      # Vite proxies /api and /ws to the server
 ```
 
-Enter a name, then **Create room from this map** (or from the starter map if
-nothing is loaded). Others pick the room from the list, or open the room link
-(`#room=<id>`), and everyone edits the same map live. Click selects (Shift
+The front page is the lobby: your name, the list of open rooms (editors, format, last activity, time left; **Join** or **Watch**, with a password box on locked rooms), and a form to **Create a room** from a blank starter map or a `.map` file. *Open the map viewer* looks at a map on your own computer, and from there *Start a room with this map* shares it. A room link (`/#room=<id>`) goes straight into the room. Everyone in a room edits the same map live. Click selects (Shift
 adds), drag moves the selection on the grid (Alt drags vertically), arrow keys move the selection on an 8-unit grid (Alt = 1, Ctrl = 64),
 Page Up/Down moves vertically, Delete removes, Ctrl+Z undoes only your own
 edits. Collaborators appear as ghosts with name labels, and their selections

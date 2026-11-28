@@ -6,11 +6,73 @@
     <title>Gullymop viewer</title>
   </head>
   <body>
+    <div id="lobby-page">
+      <div class="lobby-inner">
+        <header class="lobby-head">
+          <div>
+            <h1>Gullymop</h1>
+            <p class="tagline">Build TrenchBroom maps together, live, in your browser.</p>
+          </div>
+          <label class="who">
+            Your name
+            <input id="user-name" type="text" maxlength="32" placeholder="Guest" />
+          </label>
+        </header>
+
+        <div id="lobby-msg" class="msg error hidden"></div>
+
+        <div class="lobby-cols">
+          <section class="lobby-rooms">
+            <div class="row-inline">
+              <h2>Open rooms</h2>
+              <button id="rooms-refresh" class="small">Refresh</button>
+            </div>
+            <ul id="room-list" class="room-cards"></ul>
+          </section>
+
+          <aside class="lobby-side">
+            <section class="card">
+              <h2>Create a room</h2>
+              <input id="room-name" type="text" maxlength="60" placeholder="Room name" />
+              <input id="room-password" type="password" placeholder="Password (optional)" autocomplete="new-password" />
+              <label class="row">
+                Editors at once
+                <input id="room-max" type="number" min="1" max="8" value="4" />
+              </label>
+              <label id="listed-row" class="check hidden">
+                <input id="room-listed" type="checkbox" checked /> Listed in the room list
+              </label>
+              <label class="row">
+                Start from
+                <select id="room-start">
+                  <option value="starter">A blank starter map</option>
+                  <option value="file">A .map file…</option>
+                </select>
+              </label>
+              <input id="room-map-file" type="file" accept=".map,text/plain" class="hidden" />
+              <button id="room-create" class="primary">Create room</button>
+              <p class="hint">
+                Rooms are temporary: they expire after <span id="lobby-days">7 days</span> without activity. Download your
+                <code>.map</code> often.
+              </p>
+            </section>
+
+            <section class="card">
+              <h2>Just looking?</h2>
+              <p class="hint">Open the viewer to look at a map on your computer. No room needed.</p>
+              <button id="open-viewer">Open the map viewer</button>
+            </section>
+          </aside>
+        </div>
+      </div>
+    </div>
+
     <div id="app">
       <aside id="sidebar">
         <header>
           <h1>Gullymop</h1>
           <span class="tag">map viewer</span>
+          <button id="back-lobby" class="small hidden">← Lobby</button>
         </header>
 
         <section id="load">
@@ -42,30 +104,9 @@
 
         <section id="rooms">
           <h2>Collaborate</h2>
-          <label class="row">
-            Name
-            <input id="user-name" type="text" maxlength="32" placeholder="Guest" />
-          </label>
-
-          <div id="lobby">
-            <div class="row-inline">
-              <input id="room-name" type="text" maxlength="60" placeholder="Room name" />
-              <input id="room-password" type="password" placeholder="Password (optional)" />
-            </div>
-            <label id="listed-row" class="check hidden">
-              <input id="room-listed" type="checkbox" checked /> Listed in the room list
-            </label>
-            <label class="row">
-              Editors
-              <input id="room-max" type="number" min="1" max="8" value="4" />
-            </label>
-            <button id="room-create" class="primary">Create room from this map</button>
-            <div class="row-inline">
-              <span class="sub">Open rooms</span>
-              <button id="rooms-refresh" class="small">Refresh</button>
-            </div>
-            <input id="join-password" type="password" placeholder="Password for rooms that need one" />
-            <ul id="room-list" class="list"></ul>
+          <div id="local-share" class="hidden">
+            <p class="hint">You are looking at a map on your own computer. Nobody else can see it.</p>
+            <button id="share-local" class="primary">Start a room with this map</button>
           </div>
 
           <div id="inroom" class="hidden">
