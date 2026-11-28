@@ -323,7 +323,7 @@ export class MapViewer {
   /** Called (unthrottled) whenever the 3D camera has moved, before the frame draws. */
   onCameraMoved: (() => void) | undefined;
   /** Point entity models, when a game folder is open. */
-  models: { get(ref: import("@gullymop/mapcore").ModelRef): { geometry: THREE.BufferGeometry; material: THREE.MeshBasicMaterial } | null } | undefined;
+  models: { get(ref: import("@gullymop/mapcore").ModelRef): { parts: Array<{ geometry: THREE.BufferGeometry; material: THREE.MeshBasicMaterial }> } | null } | undefined;
   private lastMoved = new THREE.Vector3(Number.NaN, 0, 0);
   /** Which pane the keyboard talks to (TrenchBroom: focus follows the mouse). */
   focused: PaneKind = "3d";
@@ -902,16 +902,20 @@ export class MapViewer {
       if (model) {
         fill.visible = false;
         edges.layers.disable(L3D);
-        const m = new THREE.Mesh(model.geometry, model.material);
-        m.layers.set(L3D);
-        m.position.set(...p.origin);
+        const holder = new THREE.Group();
+        holder.position.set(...p.origin);
         const d = Math.PI / 180;
         // Quake: yaw about Z, then pitch (negated for models) about Y, then roll about X.
-        m.rotation.set(p.angles[2] * d, -p.angles[0] * d, p.angles[1] * d, "ZYX");
-        m.raycast = () => undefined;
-        m.userData["entityId"] = p.entityId;
-        groupFor(p.layerId).add(m);
-        if (!this.materials.includes(model.material)) this.materials.push(model.material);
+        holder.rotation.set(p.angles[2] * d, -p.angles[0] * d, p.angles[1] * d, "ZYX");
+        for (const part of model.parts) {
+          const m = new THREE.Mesh(part.geometry, part.material);
+          m.layers.set(L3D);
+          m.raycast = () => undefined;
+          m.userData["entityId"] = p.entityId;
+          holder.add(m);
+          if (!this.materials.includes(part.material)) this.materials.push(part.material);
+        }
+        groupFor(p.layerId).add(holder);
       }
     }
 

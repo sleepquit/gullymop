@@ -1,17 +1,33 @@
-import { parseMdl, type ModelRef, type Vec3 } from "@gullymop/mapcore";
+import { parseMd2, parseMd3, parseMdl, type ModelRef, type MultiModel, type Vec3 } from "@gullymop/mapcore";
 import * as THREE from "three";
+import { decodePcx, type Rgba } from "./packages";
+import { loadImage } from "./textures";
 import { normalizePath, type VirtualFs } from "./vfs";
 
 export interface LoadedModel {
-  geometry: THREE.BufferGeometry;
-  material: THREE.MeshBasicMaterial;
+  parts: Array<{ geometry: THREE.BufferGeometry; material: THREE.MeshBasicMaterial }>;
   bounds: { min: Vec3; max: Vec3 };
 }
 
+const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function rgbaTexture(img: Rgba): THREE.Texture {
+  // Rows top first, not flipped: v grows down the image, as the model's coordinates do.
+  const tex = new THREE.DataTexture(new Uint8Array(img.pixels.buffer, img.pixels.byteOffset, img.pixels.length), img.width, img.height, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
- * Point entity models from the game folder (loose files or inside PAKs).
- * Quake .mdl only for now; anything else falls back to the entity's box.
- * Loads in the background and calls onLoaded so the scene can be rebuilt.
+ * Point entity models from the game folder (loose files or inside PAK/PK3
+ * archives): Quake .mdl, Quake 2 .md2 (with its PCX skin) and Quake 3 .md3
+ * (skins through the texture library, so shaders and loose images work).
+ * Anything else falls back to the entity's box. Loads in the background and
+ * calls onLoaded so the scene can be rebuilt.
  */
 export class ModelLibrary {
   private cache = new Map<string, LoadedModel | null>();
@@ -22,6 +38,8 @@ export class ModelLibrary {
   constructor(
     private readonly vfs: VirtualFs,
     private readonly palette: () => Uint8Array,
+    /** An image for a texture or shader name (without extension), from the texture library. */
+    private readonly imageFor: (name: string) => Promise<File | undefined> = async () => undefined,
   ) {}
 
   get(ref: ModelRef): LoadedModel | null {
@@ -30,15 +48,17 @@ export class ModelLibrary {
     if (hit !== undefined) return hit;
     if (!this.pending.has(key)) {
       this.pending.add(key);
-      void this.load(key, ref).then((m) => {
-        this.pending.delete(key);
-        this.cache.set(key, m);
-        // One rebuild for a burst of loads.
-        if (m && this.onLoaded) {
-          clearTimeout(this.timer);
-          this.timer = setTimeout(() => this.onLoaded?.(), 30);
-        }
-      });
+      void this.load(ref)
+        .catch(() => null)
+        .then((m) => {
+          this.pending.delete(key);
+          this.cache.set(key, m);
+          // One rebuild for a burst of loads.
+          if (m && this.onLoaded) {
+            clearTimeout(this.timer);
+            this.timer = setTimeout(() => this.onLoaded?.(), 30);
+          }
+        });
     }
     return null;
   }
@@ -46,51 +66,86 @@ export class ModelLibrary {
   /** Forgets everything (the game folder changed). */
   clear(): void {
     for (const m of this.cache.values()) {
-      if (!m) continue;
-      m.geometry.dispose();
-      m.material.map?.dispose();
-      m.material.dispose();
+      for (const p of m?.parts ?? []) {
+        p.geometry.dispose();
+        p.material.map?.dispose();
+        p.material.dispose();
+      }
     }
     this.cache.clear();
   }
 
-  private async load(_key: string, ref: ModelRef): Promise<LoadedModel | null> {
-    if (!/\.mdl$/i.test(ref.path)) return null;
-    const want = normalizePath(ref.path).toLowerCase();
-    const path = this.vfs.has(ref.path) ? ref.path : this.vfs.find(new RegExp(`(^|/)${want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"))[0];
+  private find(path: string): string | undefined {
+    if (this.vfs.has(path)) return path;
+    return this.vfs.find(new RegExp(`(^|/)${escape(normalizePath(path).toLowerCase())}$`, "i"))[0];
+  }
+
+  private async load(ref: ModelRef): Promise<LoadedModel | null> {
+    const kind = /\.(mdl|md2|md3)$/i.exec(ref.path)?.[1]?.toLowerCase();
+    if (!kind) return null;
+    const path = this.find(ref.path);
     if (!path) return null;
-    let buf: ArrayBuffer;
-    try {
-      buf = await this.vfs.readBuffer(path);
-    } catch {
-      return null;
-    }
-    const mdl = parseMdl(buf, ref.skin, ref.frame);
-    if (!mdl) return null;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(mdl.positions, 3));
-    geometry.setAttribute("uv", new THREE.BufferAttribute(mdl.uvs, 2));
-    geometry.computeBoundingSphere();
-    const material = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.FrontSide });
-    if (mdl.skin) {
-      const pal = this.palette();
-      const rgba = new Uint8Array(mdl.skin.length * 4);
-      for (let i = 0; i < mdl.skin.length; i++) {
-        const c = mdl.skin[i]! * 3;
-        rgba[i * 4] = pal[c]!;
-        rgba[i * 4 + 1] = pal[c + 1]!;
-        rgba[i * 4 + 2] = pal[c + 2]!;
-        rgba[i * 4 + 3] = 255;
+    const buf = await this.vfs.readBuffer(path);
+    if (kind === "mdl") {
+      const mdl = parseMdl(buf, ref.skin, ref.frame);
+      if (!mdl) return null;
+      let map: THREE.Texture | null = null;
+      if (mdl.skin) {
+        const pal = this.palette();
+        const pixels = new Uint8ClampedArray(mdl.skin.length * 4);
+        for (let i = 0; i < mdl.skin.length; i++) {
+          const c = mdl.skin[i]! * 3;
+          pixels.set([pal[c]!, pal[c + 1]!, pal[c + 2]!, 255], i * 4);
+        }
+        map = rgbaTexture({ width: mdl.skinWidth, height: mdl.skinHeight, pixels });
       }
-      const tex = new THREE.DataTexture(rgba, mdl.skinWidth, mdl.skinHeight, THREE.RGBAFormat);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.magFilter = THREE.NearestFilter;
-      tex.minFilter = THREE.NearestFilter;
-      tex.needsUpdate = true;
-      material.map = tex;
-    } else {
-      material.color.set(0xb0a090);
+      return { parts: [this.part(mdl.positions, mdl.uvs, map, false)], bounds: mdl.bounds };
     }
-    return { geometry, material, bounds: mdl.bounds };
+    const model: MultiModel | null = kind === "md2" ? parseMd2(buf, ref.skin, ref.frame) : parseMd3(buf, ref.frame);
+    if (!model) return null;
+    const parts = await Promise.all(
+      model.parts.map(async (p) => {
+        const { map, flipped } = await this.skin(p.skin, kind === "md2");
+        return this.part(p.positions, p.uvs, map, flipped);
+      }),
+    );
+    return { parts, bounds: model.bounds };
+  }
+
+  /** A model skin: a PCX next to the model (Quake 2), else whatever the texture library has under that name. */
+  private async skin(name: string, pcxFirst: boolean): Promise<{ map: THREE.Texture | null; flipped: boolean }> {
+    if (!name) return { map: null, flipped: false };
+    if (pcxFirst || /\.pcx$/i.test(name)) {
+      const path = this.find(name.replace(/\.[^./]+$/, "") + ".pcx");
+      if (path) {
+        const img = decodePcx(await this.vfs.readBuffer(path));
+        if (img) return { map: rgbaTexture(img), flipped: false };
+      }
+    }
+    const file = await this.imageFor(name.replace(/\.[^./]+$/, ""));
+    if (!file) return { map: null, flipped: false };
+    try {
+      // Library images are uploaded flipped, like brush textures.
+      const t = await loadImage(file);
+      return { map: t.texture, flipped: true };
+    } catch {
+      return { map: null, flipped: false };
+    }
+  }
+
+  private part(positions: Float32Array, uvs: Float32Array, map: THREE.Texture | null, flipped: boolean): LoadedModel["parts"][number] {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    let uv = uvs;
+    if (flipped) {
+      uv = new Float32Array(uvs);
+      for (let i = 1; i < uv.length; i += 2) uv[i] = -uv[i]!;
+    }
+    geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    geometry.computeBoundingSphere();
+    // Both sides: model formats do not agree on winding, and a hole looks worse than a back face.
+    const material = new THREE.MeshBasicMaterial({ color: map ? 0xffffff : 0xb0a090, side: THREE.DoubleSide });
+    if (map) material.map = map;
+    return { geometry, material };
   }
 }

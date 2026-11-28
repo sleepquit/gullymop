@@ -108,3 +108,23 @@ models/thing { { map $whiteimage } }`;
     expect(m.has("models/thing")).toBe(false);
   });
 });
+
+describe("PCX", () => {
+  it("decodes run-length 8-bit images", async () => {
+    const { decodePcx } = await import("../src/packages");
+    const head = new Uint8Array(128);
+    head[0] = 0x0a; head[1] = 5; head[2] = 1; head[3] = 8;
+    new DataView(head.buffer).setUint16(8, 2, true); // xmax = 2 → width 3
+    new DataView(head.buffer).setUint16(10, 0, true); // ymax = 0 → height 1
+    head[65] = 1;
+    new DataView(head.buffer).setUint16(66, 4, true); // bytes per line (even)
+    const data = new Uint8Array([0xc3, 1, 2]); // three 1s, then a 2 (padding)
+    const pal = new Uint8Array(769);
+    pal[0] = 0x0c;
+    pal.set([10, 20, 30], 1 + 3);
+    const buf = new Uint8Array([...head, ...data, ...pal]).buffer;
+    const img = decodePcx(buf)!;
+    expect(img.width).toBe(3);
+    expect([...img.pixels.slice(0, 4)]).toEqual([10, 20, 30, 255]);
+  });
+});

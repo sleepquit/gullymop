@@ -231,3 +231,121 @@ export function parseMdl(buf: ArrayBuffer, skinIndex = 0, frameIndex = 0): Alias
   }
   return { positions, uvs, skinWidth: sw, skinHeight: sh, skin, bounds: { min, max } };
 }
+
+// ---- Quake 2 and Quake 3 models ---------------------------------------------------------------------
+
+export interface ModelPart {
+  /** Triangle soup: 9 floats per triangle. */
+  positions: Float32Array;
+  /** 6 floats per triangle, 0..1 with v going down the skin. */
+  uvs: Float32Array;
+  /** Path of the skin image (Quake 2) or shader name (Quake 3), as written in the model. */
+  skin: string;
+}
+
+export interface MultiModel {
+  parts: ModelPart[];
+  bounds: { min: Vec3; max: Vec3 };
+}
+
+const cstr = (v: DataView, at: number, len: number): string => {
+  let s = "";
+  for (let i = 0; i < len; i++) {
+    const c = v.getUint8(at + i);
+    if (c === 0) break;
+    s += String.fromCharCode(c);
+  }
+  return s;
+};
+
+function boundsOfParts(parts: ModelPart[]): { min: Vec3; max: Vec3 } {
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const p of parts) {
+    for (let i = 0; i < p.positions.length; i++) {
+      const a = i % 3;
+      const x = p.positions[i]!;
+      if (x < min[a]!) min[a] = x;
+      if (x > max[a]!) max[a] = x;
+    }
+  }
+  return { min, max };
+}
+
+/** Reads a Quake 2 .md2 (IDP2 version 8): one frame, the chosen skin's path. */
+export function parseMd2(buf: ArrayBuffer, skinIndex = 0, frameIndex = 0): MultiModel | null {
+  if (buf.byteLength < 68) return null;
+  const v = new DataView(buf);
+  if (v.getUint32(0, true) !== 0x32504449 /* IDP2 */ || v.getInt32(4, true) !== 8) return null;
+  const h = (k: number): number => v.getInt32(8 + k * 4, true);
+  const [sw, sh, frameSize, numSkins, numXyz, numSt, numTris, , numFrames, ofsSkins, ofsSt, ofsTris, ofsFrames] = [h(0), h(1), h(2), h(3), h(4), h(5), h(6), h(7), h(8), h(9), h(10), h(11), h(12)];
+  if (sw <= 0 || sh <= 0 || numXyz <= 0 || numXyz > 65536 || numTris <= 0 || numTris > 131072 || numFrames <= 0) return null;
+  const fits = (o: number, n: number): boolean => o >= 0 && o + n <= buf.byteLength;
+  if (!fits(ofsSt, numSt * 4) || !fits(ofsTris, numTris * 12) || !fits(ofsFrames, numFrames * frameSize) || frameSize < 40 + numXyz * 4) return null;
+  const skin = numSkins > 0 && fits(ofsSkins, numSkins * 64) ? cstr(v, ofsSkins + Math.min(skinIndex, numSkins - 1) * 64, 64) : "";
+  const fo = ofsFrames + Math.min(frameIndex, numFrames - 1) * frameSize;
+  const scale: Vec3 = [v.getFloat32(fo, true), v.getFloat32(fo + 4, true), v.getFloat32(fo + 8, true)];
+  const translate: Vec3 = [v.getFloat32(fo + 12, true), v.getFloat32(fo + 16, true), v.getFloat32(fo + 20, true)];
+  const verts = fo + 40;
+  const positions = new Float32Array(numTris * 9);
+  const uvs = new Float32Array(numTris * 6);
+  for (let t = 0; t < numTris; t++) {
+    const to = ofsTris + t * 12;
+    for (let c = 0; c < 3; c++) {
+      // Quake's triangles wind clockwise; flip to counter-clockwise.
+      const k = c === 0 ? 0 : 3 - c;
+      const vi = v.getUint16(to + k * 2, true);
+      const si = v.getUint16(to + 6 + k * 2, true);
+      if (vi >= numXyz || si >= numSt) return null;
+      for (let a = 0; a < 3; a++) positions[t * 9 + c * 3 + a] = v.getUint8(verts + vi * 4 + a) * scale[a]! + translate[a]!;
+      uvs[t * 6 + c * 2] = v.getInt16(ofsSt + si * 4, true) / sw;
+      uvs[t * 6 + c * 2 + 1] = v.getInt16(ofsSt + si * 4 + 2, true) / sh;
+    }
+  }
+  const parts = [{ positions, uvs, skin }];
+  return { parts, bounds: boundsOfParts(parts) };
+}
+
+/** Reads a Quake 3 .md3 (IDP3 version 15): every surface, one frame, each with its first shader name. */
+export function parseMd3(buf: ArrayBuffer, frameIndex = 0): MultiModel | null {
+  if (buf.byteLength < 108) return null;
+  const v = new DataView(buf);
+  if (v.getUint32(0, true) !== 0x33504449 /* IDP3 */ || v.getInt32(4, true) !== 15) return null;
+  const numFrames = v.getInt32(76, true);
+  const numSurfaces = v.getInt32(84, true);
+  let so = v.getInt32(96, true);
+  if (numFrames <= 0 || numSurfaces <= 0 || numSurfaces > 256) return null;
+  const parts: ModelPart[] = [];
+  for (let s = 0; s < numSurfaces; s++) {
+    if (so < 0 || so + 108 > buf.byteLength || v.getUint32(so, true) !== 0x33504449) return null;
+    const sFrames = v.getInt32(so + 72, true);
+    const numShaders = v.getInt32(so + 76, true);
+    const numVerts = v.getInt32(so + 80, true);
+    const numTris = v.getInt32(so + 84, true);
+    const ofsTris = so + v.getInt32(so + 88, true);
+    const ofsShaders = so + v.getInt32(so + 92, true);
+    const ofsSt = so + v.getInt32(so + 96, true);
+    const ofsXyz = so + v.getInt32(so + 100, true);
+    const ofsEnd = v.getInt32(so + 104, true);
+    if (numVerts <= 0 || numVerts > 65536 || numTris <= 0 || numTris > 131072 || ofsEnd <= 0) return null;
+    const frame = Math.min(frameIndex, Math.max(0, sFrames - 1));
+    const xyz = ofsXyz + frame * numVerts * 8;
+    if (ofsTris + numTris * 12 > buf.byteLength || ofsSt + numVerts * 8 > buf.byteLength || xyz + numVerts * 8 > buf.byteLength) return null;
+    const positions = new Float32Array(numTris * 9);
+    const uvs = new Float32Array(numTris * 6);
+    for (let t = 0; t < numTris; t++) {
+      for (let c = 0; c < 3; c++) {
+        // Quake 3 winds clockwise too.
+        const vi = v.getInt32(ofsTris + t * 12 + (c === 0 ? 0 : 3 - c) * 4, true);
+        if (vi < 0 || vi >= numVerts) return null;
+        for (let a = 0; a < 3; a++) positions[t * 9 + c * 3 + a] = v.getInt16(xyz + vi * 8 + a * 2, true) / 64;
+        uvs[t * 6 + c * 2] = v.getFloat32(ofsSt + vi * 8, true);
+        uvs[t * 6 + c * 2 + 1] = v.getFloat32(ofsSt + vi * 8 + 4, true);
+      }
+    }
+    const skin = numShaders > 0 && ofsShaders + 68 <= buf.byteLength ? cstr(v, ofsShaders, 64) : "";
+    parts.push({ positions, uvs, skin });
+    so += ofsEnd;
+  }
+  return { parts, bounds: boundsOfParts(parts) };
+}

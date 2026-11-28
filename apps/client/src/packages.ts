@@ -188,3 +188,40 @@ export function parseShaders(text: string): Map<string, string> {
   }
   return out;
 }
+
+/** Decodes an 8-bit (paletted) PCX image, as Quake 2 model skins use. Null for other kinds. */
+export function decodePcx(buf: ArrayBuffer): Rgba | null {
+  const b = new Uint8Array(buf);
+  if (b.length < 128 + 769 || b[0] !== 0x0a || b[2] !== 1 || b[3] !== 8 || b[65] !== 1) return null;
+  const v = new DataView(buf);
+  const width = v.getUint16(8, true) - v.getUint16(4, true) + 1;
+  const height = v.getUint16(10, true) - v.getUint16(6, true) + 1;
+  const stride = v.getUint16(66, true);
+  if (width <= 0 || height <= 0 || width > 4096 || height > 4096 || stride < width) return null;
+  const palette = pcxPalette(buf);
+  if (!palette) return null;
+  const indices = new Uint8Array(stride * height);
+  let o = 0;
+  let i = 128;
+  const end = b.length - 769;
+  while (o < indices.length && i < end) {
+    const c = b[i++]!;
+    if (c >= 0xc0) {
+      const run = c & 0x3f;
+      const val = b[i++] ?? 0;
+      for (let k = 0; k < run && o < indices.length; k++) indices[o++] = val;
+    } else indices[o++] = c;
+  }
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const c = indices[y * stride + x]!;
+      const p = (y * width + x) * 4;
+      pixels[p] = palette[c * 3]!;
+      pixels[p + 1] = palette[c * 3 + 1]!;
+      pixels[p + 2] = palette[c * 3 + 2]!;
+      pixels[p + 3] = 255;
+    }
+  }
+  return { width, height, pixels };
+}

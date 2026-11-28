@@ -70,3 +70,59 @@ describe("parseMdl", () => {
     expect(parseMdl(tinyMdl().slice(0, 120))).toBeNull();
   });
 });
+
+import { parseMd2, parseMd3 } from "../src";
+
+function tinyMd2(): ArrayBuffer {
+  const numXyz = 3, numSt = 3, numTris = 1, frameSize = 40 + numXyz * 4;
+  const ofsSkins = 68, ofsSt = ofsSkins + 64, ofsTris = ofsSt + numSt * 4, ofsFrames = ofsTris + numTris * 12, end = ofsFrames + frameSize;
+  const buf = new ArrayBuffer(end);
+  const v = new DataView(buf);
+  v.setUint32(0, 0x32504449, true);
+  v.setInt32(4, 8, true);
+  [4, 4, frameSize, 1, numXyz, numSt, numTris, 0, 1, ofsSkins, ofsSt, ofsTris, ofsFrames, end, end].forEach((x, i) => v.setInt32(8 + i * 4, x, true));
+  "models/items/skin.pcx".split("").forEach((c, i) => v.setUint8(ofsSkins + i, c.charCodeAt(0)));
+  [[0, 0], [4, 0], [0, 4]].forEach(([s, t], i) => { v.setInt16(ofsSt + i * 4, s!, true); v.setInt16(ofsSt + i * 4 + 2, t!, true); });
+  [0, 1, 2, 0, 1, 2].forEach((x, i) => v.setUint16(ofsTris + i * 2, x, true));
+  [2, 2, 2, 1, 1, 1].forEach((x, i) => v.setFloat32(ofsFrames + i * 4, x, true));
+  [[0, 0, 0], [5, 0, 0], [0, 5, 0]].forEach((p, i) => p.forEach((x, a) => v.setUint8(ofsFrames + 40 + i * 4 + a, x)));
+  return buf;
+}
+
+function tinyMd3(): ArrayBuffer {
+  const nv = 3, nt = 1;
+  const surf = 108, tris = 108, shaders = tris + nt * 12, st = shaders + 68, xyz = st + nv * 8, sEnd = xyz + nv * 8;
+  const buf = new ArrayBuffer(108 + sEnd);
+  const v = new DataView(buf);
+  v.setUint32(0, 0x33504449, true);
+  v.setInt32(4, 15, true);
+  v.setInt32(76, 1, true); // frames
+  v.setInt32(84, 1, true); // surfaces
+  v.setInt32(96, surf, true);
+  v.setUint32(surf, 0x33504449, true);
+  [1, 1, nv, nt, tris, shaders, st, xyz, sEnd].forEach((x, i) => v.setInt32(surf + 72 + i * 4, x, true));
+  [0, 1, 2].forEach((x, i) => v.setInt32(surf + tris + i * 4, x, true));
+  "models/thing/skin".split("").forEach((c, i) => v.setUint8(surf + shaders + i, c.charCodeAt(0)));
+  [[0, 0], [1, 0], [0, 1]].forEach(([s, t], i) => { v.setFloat32(surf + st + i * 8, s!, true); v.setFloat32(surf + st + i * 8 + 4, t!, true); });
+  [[0, 0, 0], [640, 0, 0], [0, 640, 0]].forEach((p, i) => p.forEach((x, a) => v.setInt16(surf + xyz + i * 8 + a * 2, x, true)));
+  return buf;
+}
+
+describe("Quake 2 and 3 models", () => {
+  it("reads an .md2", () => {
+    const m = parseMd2(tinyMd2())!;
+    expect(m.parts[0]!.skin).toBe("models/items/skin.pcx");
+    expect(m.bounds).toEqual({ min: [1, 1, 1], max: [11, 11, 1] });
+    expect([...m.parts[0]!.uvs]).toEqual([0, 0, 0, 1, 1, 0]);
+  });
+  it("reads an .md3", () => {
+    const m = parseMd3(tinyMd3())!;
+    expect(m.parts).toHaveLength(1);
+    expect(m.parts[0]!.skin).toBe("models/thing/skin");
+    expect(m.bounds.max).toEqual([10, 10, 0]);
+  });
+  it("rejects other files", () => {
+    expect(parseMd2(tinyMd3())).toBeNull();
+    expect(parseMd3(tinyMd2())).toBeNull();
+  });
+});

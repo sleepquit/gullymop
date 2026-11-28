@@ -94,7 +94,7 @@ async function rgbaToPng(img: Rgba, name: string): Promise<File | undefined> {
   return blob ? new File([blob], `${name.replace(/[^A-Za-z0-9_\-.]/g, "_")}.png`, { type: "image/png" }) : undefined;
 }
 
-async function loadImage(file: File): Promise<LoadedTexture> {
+export async function loadImage(file: File): Promise<LoadedTexture> {
   if (/\.tga$/i.test(file.name)) {
     const tex = new TGALoader().parse(await file.arrayBuffer());
     const image = tex.image as { width: number; height: number };

@@ -56,7 +56,7 @@ import * as S from "./store";
 
 export const vfs = new VirtualFs();
 export const textures = new TextureLibrary();
-export const models = new ModelLibrary(vfs, () => textures.quakePalette());
+export const models = new ModelLibrary(vfs, () => textures.quakePalette(), (name) => textures.uploadableFileFor(name));
 models.onLoaded = () => {
   const scene = S.built.value;
   if (!scene) return;
