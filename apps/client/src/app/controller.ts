@@ -411,6 +411,8 @@ export function updateHighlights(): void {
   const doc = S.currentDoc.value;
   if (!doc) return;
   viewer.setHighlight("self", outlineFor(doc, S.selection.value, S.entityDefs.value), SELECTION_COLOR, "self");
+  const sel = S.selection.value;
+  viewer.setDimensions(sel.brushes.size + sel.entities.size > 0 ? selectionBounds(sel) : null);
   for (const hook of highlightHooks) hook();
   updatePeers();
 }

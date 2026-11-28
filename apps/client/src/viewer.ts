@@ -121,6 +121,31 @@ function labelCanvas(name: string, color: string): HTMLCanvasElement {
   return canvas;
 }
 
+/** A small dark tag with a number, for selection dimensions. */
+function dimensionCanvas(text: string): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = 192;
+  canvas.height = 48;
+  const ctx = canvas.getContext("2d")!;
+  ctx.font = "500 30px 'IBM Plex Mono', ui-monospace, monospace";
+  const w = Math.min(ctx.measureText(text).width, 176) + 16;
+  const x = (canvas.width - w) / 2;
+  ctx.fillStyle = "rgba(18, 24, 23, 0.82)";
+  ctx.fillRect(x, 4, w, 40);
+  ctx.fillStyle = "#ff8a8a";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.fillText(text, canvas.width / 2, 25, 176);
+  return canvas;
+}
+
+interface DimensionTags {
+  bounds: Bounds;
+  tags: Record<View2D, { across: THREE.Sprite; down: THREE.Sprite }>;
+}
+
+const formatLength = (n: number): string => (Math.abs(n - Math.round(n)) < 0.01 ? String(Math.round(n)) : n.toFixed(2));
+
 function makeSprite(canvas: HTMLCanvasElement, opacity = 0.95): THREE.Sprite {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -279,6 +304,7 @@ export class MapViewer {
   readonly camera3d = new THREE.PerspectiveCamera(90, 1, 1, 100000);
   private cams2d: Record<View2D, THREE.OrthographicCamera>;
   private grids: Record<View2D, THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>>;
+  private dimensions: DimensionTags | null = null;
 
   /** Shared by the 2D views. */
   center2d: Vec3 = [0, 0, 0];
@@ -533,8 +559,23 @@ export class MapViewer {
     u["uPixel"]!.value = 1 / this.zoom2d;
     u["uShow"]!.value = this.gridShown ? 1 : 0;
 
-    // Ghost markers keep a fixed on-screen size.
+    // Ghost markers and dimension tags keep a fixed on-screen size.
     const s = 1 / this.zoom2d;
+    if (this.dimensions) {
+      const { bounds: b, tags } = this.dimensions;
+      const { across, down } = tags[kind];
+      const mid = (i: number) => (b.min[i]! + b.max[i]!) / 2;
+      const pos = (right: number, up: number): THREE.Vector3 => {
+        const v = [0, 0, 0];
+        v[a.right] = right;
+        v[a.up] = up;
+        v[a.normal] = b.max[a.normal]!;
+        return new THREE.Vector3(v[0], v[1], v[2]);
+      };
+      across.position.copy(pos(mid(a.right), b.max[a.up]! + 14 * s));
+      down.position.copy(pos(b.min[a.right]! - 38 * s, mid(a.up)));
+      for (const t of [across, down]) t.scale.set(80 * s, 20 * s, 1);
+    }
     for (const g of this.ghosts.values()) {
       g.marker2d.scale.set(16 * s, 16 * s, 1);
       g.label2d.scale.set(100 * s * (384 / 72) * 0.24, 100 * s * 0.24, 1);
@@ -996,6 +1037,36 @@ export class MapViewer {
   }
 
   /** Line segments overlay (clip plane outline, rotate handle, scale box), under a key. */
+  /** Labels the selection's size along each 2D view's axes (null hides them). */
+  setDimensions(bounds: Bounds | null): void {
+    this.invalidate();
+    const old = this.dimensions;
+    const size = (b: Bounds, i: number) => formatLength(b.max[i]! - b.min[i]!);
+    if (old && bounds && [0, 1, 2].every((i) => size(old.bounds, i) === size(bounds, i))) {
+      old.bounds = bounds; // same numbers: just move the tags
+      return;
+    }
+    if (old) {
+      for (const t of Object.values(old.tags)) {
+        for (const sp of [t.across, t.down]) {
+          this.scene.remove(sp);
+          sp.material.map?.dispose();
+          sp.material.dispose();
+        }
+      }
+      this.dimensions = null;
+    }
+    if (!bounds) return;
+    const make = (kind: View2D, axis: number): THREE.Sprite => {
+      const sp = makeSprite(dimensionCanvas(size(bounds, axis)), 1);
+      sp.layers.set(LAYER_2D[kind]);
+      this.scene.add(sp);
+      return sp;
+    };
+    const tag = (kind: View2D) => ({ across: make(kind, VIEW_AXES[kind].right), down: make(kind, VIEW_AXES[kind].up) });
+    this.dimensions = { bounds, tags: { xy: tag("xy"), xz: tag("xz"), yz: tag("yz") } };
+  }
+
   setLines(key: string, segments: Vec3[], color: number, dashed = false): void {
     this.removeOverlay(key);
     if (segments.length < 2) return;
