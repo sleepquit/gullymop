@@ -24,6 +24,7 @@ import {
 } from "../objects";
 import { emptySelection, getOpenGroups, isContainerEntity, isEmpty, movableIds, type Selection } from "../selection";
 import { VIEW_AXES, axisVector, nextGrid, snap, type PaneKind } from "../views";
+import { parseLineNumbers, selectionAtLines } from "../linenumbers";
 import { selectionBounds, setSelection, settleUndoSelection, updateHighlights, viewer } from "./controller";
 import { applyTextureToFaces } from "./faces";
 import { newObjectTarget } from "./organize";
@@ -457,4 +458,41 @@ export function drawDepth(axis: 0 | 1 | 2): [number, number] {
   if (b && b.max[axis] - b.min[axis] > 0) return [b.min[axis], b.max[axis]];
   const g = Math.max(S.grid.value, 1);
   return axis === 2 ? [0, g * 8] : [-g * 4, g * 4];
+}
+
+/** View › Camera › Move Camera To: asks for a position. */
+export function promptMoveCamera(): void {
+  const fmt = (n: number) => String(Math.round(n));
+  S.prompt.value = {
+    title: "Move Camera To",
+    label: "Position (x y z)",
+    value: viewer.cameraPosition().map(fmt).join(" "),
+    ok: (v) => {
+      const nums = v.trim().split(/[\s,]+/).map(Number);
+      if (nums.length !== 3 || nums.some((n) => !Number.isFinite(n))) {
+        S.notify("error", "Enter three numbers, like 0 0 64.");
+        return;
+      }
+      viewer.moveCameraTo(nums as [number, number, number]);
+    },
+  };
+}
+
+/** Edit › Select by Line Number: selects what is on those lines of the downloaded .map. */
+export function promptSelectLines(): void {
+  S.prompt.value = {
+    title: "Select by Line Number",
+    label: "Lines (e.g. 12, 40-45)",
+    value: "",
+    ok: (v) => {
+      const doc = S.currentDoc.value;
+      if (!doc) return;
+      const sel = selectionAtLines(doc, parseLineNumbers(v));
+      if (sel.brushes.size + sel.entities.size === 0) {
+        S.notify("info", "Nothing selectable on those lines (as in Download .map).");
+        return;
+      }
+      setSelection(sel);
+    },
+  };
 }

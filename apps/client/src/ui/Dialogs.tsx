@@ -64,7 +64,7 @@ function PromptDialog(): JSX.Element | null {
       >
         <label class="stack">
           {p.label}
-          <input class="field" value={value} autoFocus onInput={(e) => setValue((e.currentTarget as HTMLInputElement).value)} />
+          <input class="field" value={value} data-autofocus onInput={(e) => setValue((e.currentTarget as HTMLInputElement).value)} />
         </label>
       </form>
     </Dialog>
@@ -112,7 +112,7 @@ function ReplaceTextureDialog(props: { onClose: () => void }): JSX.Element {
       </label>
       <label class="stack">
         With
-        <input class="field mono" list="texture-names" value={to} onInput={(e) => setTo((e.currentTarget as HTMLInputElement).value)} />
+        <input class="field mono" list="texture-names" value={to} data-autofocus onInput={(e) => setTo((e.currentTarget as HTMLInputElement).value)} />
         <datalist id="texture-names">
           {names.map((n) => (
             <option value={n} />

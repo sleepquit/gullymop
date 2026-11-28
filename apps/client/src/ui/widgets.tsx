@@ -32,8 +32,17 @@ export function Window(props: {
 }
 
 export function Dialog(props: { title: string; children: ComponentChildren; onClose: () => void; buttons?: ComponentChildren; width?: number }): JSX.Element {
+  // Browsers honor the autofocus attribute only once per page, so focus by hand.
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current?.querySelector<HTMLInputElement>("[data-autofocus]");
+    if (!el) return;
+    el.focus();
+    if (typeof el.select === "function") el.select();
+  }, []);
   return (
     <div
+      ref={ref}
       class="backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) props.onClose();

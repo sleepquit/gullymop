@@ -1158,6 +1158,20 @@ export class MapViewer {
     this.fit2D(bounds);
   }
 
+  /** The 3D camera's position. */
+  cameraPosition(): Vec3 {
+    const p = this.camera3d.position;
+    return [p.x, p.y, p.z];
+  }
+
+  /** Puts the 3D camera at `pos` (keeping its direction) and centers the 2D views there. */
+  moveCameraTo(pos: Vec3): void {
+    this.invalidate();
+    this.camera3d.position.set(pos[0], pos[1], pos[2]);
+    this.applyLook();
+    this.center2d = [...pos];
+  }
+
   /** Brings `bounds` into view: the 3D camera keeps its direction; the 2D views center on it. */
   focusOn(bounds: Bounds | Vec3): void {
     this.invalidate();

@@ -167,6 +167,8 @@ const list: Action[] = [
   { id: "select.tall", label: "Select Tall", keys: ["Ctrl+Shift+E"], run: (p) => O.selectByBrushes("tall", p), enabled: hasSelection, hint: "In a 2D view: everything inside the selection's outline, at any depth" },
 
   // View
+  { id: "view.moveCamera", label: "Move Camera To…", run: () => E.promptMoveCamera() },
+  { id: "select.lines", label: "Select by Line Number…", run: () => E.promptSelectLines() },
   { id: "view.showGrid", label: "Show Grid", keys: ["0"], run: () => E.toggleShowGrid(), checked: () => S.showGrid.value },
   { id: "view.snap", label: "Snap to Grid", keys: ["Alt+0"], run: () => E.toggleSnap(), checked: () => S.snapToGrid.value },
   { id: "view.gridUp", label: "Increase Grid Size", keys: ["+"], run: () => E.changeGrid(1) },
@@ -358,7 +360,7 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
       "edit.textureLock",
     ],
   },
-  { title: "Select", items: ["select.all", "select.none", "select.invert", "select.siblings", "-", "select.touching", "select.inside", "select.tall"] },
+  { title: "Select", items: ["select.all", "select.none", "select.invert", "select.siblings", "-", "select.touching", "select.inside", "select.tall", "-", "select.lines"] },
   {
     title: "View",
     items: [
@@ -366,7 +368,7 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
         title: "Grid",
         items: ["view.showGrid", "view.snap", "-", "view.gridUp", "view.gridDown", "-", ...GRID_SIZES.map((g) => `view.grid.${g}`)],
       },
-      { title: "Camera", items: ["view.focus", "view.frameAll"] },
+      { title: "Camera", items: ["view.focus", "view.frameAll", "view.moveCamera"] },
       { title: "Layout", items: ["view.layout.1", "view.layout.2", "view.layout.3", "view.layout.4"] },
       "view.cycle",
       "view.maximize",
