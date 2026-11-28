@@ -123,6 +123,7 @@ four editors per room each moving a brush and their cursor four times a second:
 |---|---|---|
 | 0 (30 stored) | – | 67 MB |
 | 10 | 1,500 brushes each | about 490 MB on joining, 730 MB after 40 s of nonstop edits |
+| 1, with 8 editors | 10,000 brushes | about 580 MB, steady over 40 s of edits |
 
 That is roughly 45–70 MB per busy room with a large map (the shared map plus
 the plain copy kept for *Recently deleted*; the shared map takes about 15 KB

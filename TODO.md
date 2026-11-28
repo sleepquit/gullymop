@@ -50,12 +50,9 @@ batch is fingerprinted by the (unchanged, frozen) brush objects in it, so an
 edit refills and re-uploads only the batches it touched; brushes take
 about 15 KB of server memory instead of 26. An edit on a
 10,000-brush map now rebuilds in about 40 ms (software GL; it was 90 ms).
-Still open:
-
-- Server memory is about 15 KB a brush in Yjs (was 26; textures and
-  alignment are now one value each per face). Going lower would mean
-  storing whole brushes as single values, losing per-face merging.
-- A test with several editors on a large map.
+Eight editors on one 10,000-brush map converge and hold steady (see
+docs/DEPLOY.md). Going below 15 KB a brush would mean storing whole brushes
+as single values, losing per-face merging.
 
 ## Format and compatibility
 
