@@ -207,6 +207,10 @@ volume. Esc cancels a drag, then the tool, then the selection.
   (Ctrl+Alt+. and Ctrl+Alt+,) walks along it. A `.prt` draws the portals.
   Unload either from the File menu.
 
+On a touch screen one finger works like the left mouse button; two fingers
+pan the 2D views (pinch to zoom) and look around in 3D (pinch to move forward
+or back). A pen works like a mouse.
+
 Browsers keep Ctrl+T and Ctrl+Page Up/Down for their own tabs, so those
 commands also have Alt+T and Ctrl+Alt+Page Up/Down; in full screen (the
 button at the right of the title bar) the TrenchBroom keys work as well.

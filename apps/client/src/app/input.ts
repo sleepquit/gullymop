@@ -416,7 +416,11 @@ function onPointerDown(e: PointerEvent): void {
   S.focusedPane.value = pane.kind;
   viewer.focused = pane.kind;
   (document.activeElement as HTMLElement | null)?.blur?.();
-  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  try {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  } catch {
+    // The pointer is already gone (or was synthetic); the drag still works without capture.
+  }
   last = { x: e.clientX, y: e.clientY };
   if (e.button === 2) {
     rightHeld = true;
@@ -650,21 +654,85 @@ function onKeyUp(e: KeyboardEvent): void {
   if (e.key === "Shift") showExtrudeHover(null);
 }
 
+// ---- touch ----------------------------------------------------------------------------------
+
+/**
+ * One finger acts as the left mouse button (a pen is a mouse already). Two
+ * fingers navigate: in 2D they pan and pinch to zoom; in 3D they look around
+ * and pinch to move forward or back.
+ */
+const touches = new Map<number, { x: number; y: number }>();
+let gesture: { pane: PaneKind; mid: { x: number; y: number }; dist: number } | null = null;
+
+function touchState(): { mid: { x: number; y: number }; dist: number } {
+  const [a, b] = [...touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+  return { mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+}
+
+function onTouchDown(e: PointerEvent): void {
+  if (e.pointerType !== "touch") return onPointerDown(e);
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 1) return onPointerDown(e);
+  if (touches.size === 2) {
+    // A second finger: whatever the first one started is called off.
+    if (drag) endDrag(false);
+    press = null;
+    const pane = viewer.paneAt(e.clientX, e.clientY);
+    if (pane) gesture = { pane: pane.kind, ...touchState() };
+  }
+}
+
+function onTouchMove(e: PointerEvent): void {
+  if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return onPointerMove(e);
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!gesture) return onPointerMove(e);
+  if (touches.size < 2) return;
+  const now = touchState();
+  const dx = now.mid.x - gesture.mid.x;
+  const dy = now.mid.y - gesture.mid.y;
+  const zoom = now.dist / gesture.dist;
+  if (gesture.pane === "3d") {
+    // The scene follows the fingers.
+    viewer.look(-dx, -dy);
+    viewer.dolly((now.dist - gesture.dist) * 1.5);
+  } else {
+    viewer.pan2D(gesture.pane, dx, dy);
+    viewer.zoom2DAt(gesture.pane, now.mid.x, now.mid.y, zoom);
+  }
+  gesture = { ...gesture, ...now };
+}
+
+function onTouchUp(e: PointerEvent): void {
+  if (e.pointerType !== "touch") return onPointerUp(e);
+  touches.delete(e.pointerId);
+  if (gesture) {
+    if (touches.size === 0) gesture = null;
+    return;
+  }
+  onPointerUp(e);
+}
+
 /** Wires the mouse to the element that covers the map views. */
 export function installMapInput(surface: HTMLElement): () => void {
   const prevent = (e: Event): void => e.preventDefault();
-  surface.addEventListener("pointerdown", onPointerDown);
-  surface.addEventListener("pointermove", onPointerMove);
-  surface.addEventListener("pointerup", onPointerUp);
-  surface.addEventListener("pointercancel", () => endDrag(false));
+  const cancel = (e: PointerEvent): void => {
+    touches.delete(e.pointerId);
+    if (touches.size === 0) gesture = null;
+    endDrag(false);
+  };
+  surface.addEventListener("pointerdown", onTouchDown);
+  surface.addEventListener("pointermove", onTouchMove);
+  surface.addEventListener("pointerup", onTouchUp);
+  surface.addEventListener("pointercancel", cancel);
   surface.addEventListener("wheel", onWheel, { passive: false });
   surface.addEventListener("contextmenu", prevent);
   surface.addEventListener("auxclick", prevent);
   window.addEventListener("keyup", onKeyUp);
   return () => {
-    surface.removeEventListener("pointerdown", onPointerDown);
-    surface.removeEventListener("pointermove", onPointerMove);
-    surface.removeEventListener("pointerup", onPointerUp);
+    surface.removeEventListener("pointerdown", onTouchDown);
+    surface.removeEventListener("pointermove", onTouchMove);
+    surface.removeEventListener("pointerup", onTouchUp);
+    surface.removeEventListener("pointercancel", cancel);
     surface.removeEventListener("wheel", onWheel);
     surface.removeEventListener("contextmenu", prevent);
     surface.removeEventListener("auxclick", prevent);
