@@ -1,4 +1,4 @@
-import { brushFromPoints, computeBrushGeometry, convexHull, shearMatrix, about, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
+import { brushFromPoints, computeBrushGeometry, convexHull, facePolygons, shearMatrix, about, type Bounds, type Brush, type Vec3 } from "@gullymop/mapcore";
 import type { PaneRect } from "../viewer";
 import { VIEW_AXES, snap, type PaneKind, type View2D } from "../views";
 import { highlightHooks, selectionBounds, viewer } from "./controller";
@@ -67,6 +67,26 @@ export function setTool(t: S.Tool | null): void {
 }
 
 export const toolTitle = (t: S.Tool): string => TITLES[t];
+
+/** The face the clip plane was matched to (outlined while the points are its own). */
+let matched: { points: Vec3[]; polygon: Vec3[] } | null = null;
+/** Pointer events do not count clicks, so double clicks are timed here. */
+let lastClipClick = { at: -1e9, x: 0, y: 0 };
+
+function matchClipPlane(x: number, y: number): boolean {
+  const doc = S.currentDoc.value;
+  const hit = viewer.pickAll("3d", x, y).find((h) => h.brushId && h.faceId);
+  if (!doc || !hit) return false;
+  const brush = doc.entities.flatMap((e) => e.primitives).find((p): p is Brush => p.id === hit.brushId && p.kind === "brush");
+  const fp = brush && facePolygons(brush).find((f) => f.face.id === hit.faceId);
+  if (!fp) return false;
+  const points = fp.face.points.map((p) => [...p] as Vec3);
+  matched = { points, polygon: fp.vertices };
+  S.clipPoints.value = points;
+  S.clipView.value = "3d";
+  refreshToolOverlay();
+  return true;
+}
 
 // ---- handles for the vertex, edge and face tools ------------------------------------
 
@@ -154,6 +174,7 @@ export function refreshToolOverlay(): void {
   viewer.setHandles("tool-handles", [], 0);
   clear("tool-lines");
   clear("tool-lines-2");
+  if (t !== "clip") viewer.setFaceOverlay("clip-match", [], 0, 0);
   if (!t) return;
   if (t === "sweep") {
     SW.refreshSweepOverlay();
@@ -164,6 +185,8 @@ export function refreshToolOverlay(): void {
     const sel = S.handleSelection.value;
     viewer.setHandles("tool-handles", hs.filter((h) => !sel.has(key(h.at))).map((h) => h.at), 0xefe2a2, hs.filter((h) => sel.has(key(h.at))).map((h) => h.at));
   } else if (t === "clip") {
+    if (matched && matched.points !== S.clipPoints.value) matched = null;
+    viewer.setFaceOverlay("clip-match", matched ? [matched.polygon] : [], 0xff922b, 0.25);
     viewer.setHandles("tool-handles", [], 0, S.clipPoints.value);
     const results = Sh.clipResults();
     viewer.setLines("tool-lines", results.flatMap((r) => r.keep.flatMap(brushEdges)), 0x7ee0c3);
@@ -257,6 +280,11 @@ export function toolPointerDown(pane: PaneRect, e: PointerEvent): ToolDrag | "ha
   }
 
   if (t === "clip") {
+    // Double click a face in 3D: the clip plane matches that face exactly (no microleaks).
+    const now = performance.now();
+    const double = now - lastClipClick.at < 450 && Math.hypot(x - lastClipClick.x, y - lastClipClick.y) < 6;
+    lastClipClick = { at: now, x, y };
+    if (pane.kind === "3d" && double && matchClipPlane(x, y)) return "handled";
     const pts = S.clipPoints.value;
     const i = nearestScreen(pane.kind, x, y, pts);
     if (i >= 0) return { kind: "clip-point", index: i, pane: pane.kind };

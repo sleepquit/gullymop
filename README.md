@@ -145,6 +145,7 @@ volume. Esc cancels a drag, then the tool, then the selection.
   - **Brush (B):** click points on faces or in 2D, Enter builds their convex hull.
   - **Clip (C):** two points in a 2D view or three on faces in 3D; green shows
     what is kept; Ctrl+Enter switches side (one, the other, both), Enter clips.
+    Double click any face in 3D to clip along exactly its plane (outlined orange).
   - **Vertex (V), Edge (E), Face (F):** drag the handles (Ctrl or Shift + click
     picks several); corners snap to the grid; a move that would cave the brush
     in is refused.
