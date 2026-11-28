@@ -523,7 +523,11 @@ export async function joinRoomById(id: string, password: string | undefined, spe
       S.infoTab.value = "chat";
       S.lobbyMessage.value = "";
     });
-    joined.onDoc = queueRebuild;
+    S.undownloaded.value = joined.room.undownloaded === true;
+    joined.onDoc = () => {
+      if (joined.ready && !firstRoomBuild) S.undownloaded.value = true;
+      queueRebuild();
+    };
     trackUndoSelection(joined);
     joined.onPeers = updatePeers;
     joined.onState = () => {
@@ -754,10 +758,16 @@ function download(name: string, text: string): void {
 const fileSafe = (s: string): string => s.replace(/[^\w.-]+/g, "_") || "map";
 
 /** File › Download .map (Ctrl+S). */
+function noteDownloaded(): void {
+  S.undownloaded.value = false;
+  void S.session.value?.markDownloaded().catch(() => undefined);
+}
+
 export function exportMap(): void {
   const session = S.session.value;
   if (session?.ready) {
     download(`${fileSafe(session.room.name)}.map`, serializeMap(session.mapDoc()));
+    noteDownloaded();
     return;
   }
   const doc = S.currentDoc.value;
@@ -803,6 +813,7 @@ export async function exportBundle(): Promise<void> {
   a.href = URL.createObjectURL(blob);
   a.download = `${name}.zip`;
   a.click();
+  if (session?.ready) noteDownloaded();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
   S.logMessage("info", `Bundled the map with ${entries.length - 1} file${entries.length === 2 ? "" : "s"}${missing ? `; ${missing} texture${missing === 1 ? " was" : "s were"} not found` : ""}.`);
 }
@@ -952,6 +963,7 @@ export async function openReview(id: string): Promise<void> {
       authors: data.authors ?? {},
       deleted: data.deleted ?? [],
     };
+    showReviewChanges();
   } catch (e) {
     S.notify("error", errorText(e));
   }
@@ -997,6 +1009,21 @@ export function reviewAuthors(diff: HistoryDiff): Array<{ name: string; ids: Set
   const removedIds = [...diff.removed.map((e) => e.id), ...diff.changed.flatMap((c) => c.removedPrimitives.map((p) => p.id))];
   for (const id of removedIds) credit(deletedBy.get(id) ?? "Someone", id);
   return [...byName].map(([name, ids]) => ({ name, ids })).sort((a, b) => b.ids.size - a.ids.size || a.name.localeCompare(b.name));
+}
+
+/**
+ * Timeline overlay: outlines, in amber, how everything that changed since the
+ * checkpoint under review used to be (and what was deleted since), without
+ * moving the cameras.
+ */
+export function showReviewChanges(): void {
+  const r = S.reviewing.value;
+  const diff = reviewDiff();
+  if (!r || !diff) return;
+  const brushes = new Set<string>();
+  const entities = new Set<string>(diff.removed.map((e) => e.id));
+  for (const c of diff.changed) for (const p of [...c.removedPrimitives, ...c.changedPrimitives]) brushes.add(p.id);
+  viewer.setHighlight("history", brushes.size + entities.size ? outlineFor(r.map, { entities, brushes }, S.entityDefs.value) : null, 0xffc93c);
 }
 
 /** Puts back only what one person changed since the checkpoint under review (one undo step). */

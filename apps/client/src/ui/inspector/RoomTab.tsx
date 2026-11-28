@@ -107,6 +107,7 @@ function RoomInfo(): JSX.Element {
         {room.pinned
           ? "This room is persisted and will not expire. You can still download the .map any time."
           : `Rooms are temporary and expire after ${S.idleDays.value} days without activity. Download the .map often.`}
+        {!room.pinned && S.undownloaded.value ? " Nobody has downloaded the latest changes yet." : ""}
       </p>
       {S.isAdmin.value ? (
         <label class="check">
@@ -244,9 +245,45 @@ function History(): JSX.Element {
           ))}
         </ul>
       )}
+      {list.length > 1 ? <Timeline /> : null}
       {reviewing ? <Review /> : null}
       <RecentlyDeleted />
     </>
+  );
+}
+
+/**
+ * Scrubbing through the checkpoints, oldest on the left: each stop opens that
+ * checkpoint for review and outlines in the views how the changed things were.
+ */
+function Timeline(): JSX.Element {
+  const oldestFirst = [...S.checkpoints.value].reverse();
+  const reviewing = S.reviewing.value;
+  const at = reviewing ? oldestFirst.findIndex((c) => c.id === reviewing.info.id) : -1;
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pick = (i: number): void => {
+    clearTimeout(timer.current);
+    const cp = oldestFirst[i];
+    if (cp) timer.current = setTimeout(() => void C.openReview(cp.id), 120);
+  };
+  const shown = oldestFirst[at];
+  return (
+    <div class="row" style={{ marginTop: "4px" }} title="Drag to step through the checkpoints; the views outline how the changed things were then">
+      <span class="sub">Timeline</span>
+      <input
+        type="range"
+        class="grow"
+        min={0}
+        max={oldestFirst.length - 1}
+        step={1}
+        value={at >= 0 ? at : oldestFirst.length - 1}
+        aria-label="Checkpoint timeline"
+        onInput={(e) => pick(Number((e.currentTarget as HTMLInputElement).value))}
+      />
+      <span class="sub" style={{ minWidth: "5em", textAlign: "right" }}>
+        {shown ? timeAgo(shown.at) : "now"}
+      </span>
+    </div>
   );
 }
 
@@ -373,9 +410,9 @@ function Review(): JSX.Element | null {
       </ul>
       {people.length > 0 ? (
         <>
-          <span class="group-title" style={{ marginTop: "6px" }}>
+          <div class="sub" style={{ margin: "6px 0 2px" }}>
             By person
-          </span>
+          </div>
           <ul class="list" style={{ maxHeight: "120px" }}>
             {people.map((p) => (
               <li>

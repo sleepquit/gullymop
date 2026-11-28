@@ -115,6 +115,11 @@ function RoomCard(props: { room: RoomSummary }): JSX.Element {
         <span class="title">{room.name}</span>
         {room.pinned ? <span class="badge-pill">persisted</span> : null}
         {room.hasPassword ? <span class="badge-pill">password</span> : null}
+        {room.undownloaded && room.expiresAt !== null && room.expiresAt - Date.now() < 2 * 86_400_000 ? (
+          <span class="badge-pill warn" title="Changes were made since anyone last downloaded this map, and the room expires soon. Open it and download the .map to keep them.">
+            not downloaded
+          </span>
+        ) : null}
       </div>
       <span class="meta">{meta.join(" · ")}</span>
       <div class="row">

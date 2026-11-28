@@ -30,11 +30,9 @@ Still to do, roughly in order of how much TrenchBroom users will miss them:
 
 ## Collaboration and history
 
-- Soft claims cover moving and extruding; tools (vertex, clip, ...) and
-  keyboard moves are still last writer wins.
-- History: "revert by person", timeline overlay.
-- A warning before a room expires with work nobody downloaded (rooms keep
-  the map server-side, so leaving needs no warning).
+Done: soft claims for mouse and keyboard moves, extrusion and tool drags
+(one-shot edits such as CSG are simply applied in order), revert by person,
+a checkpoint timeline, a "not downloaded" warning on rooms that expire soon.
 
 ## Safety and moderation (before an open public instance)
 

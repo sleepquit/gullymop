@@ -188,6 +188,8 @@ export const chat = signal<ChatMessage[]>([]);
 export const unreadChat = signal(0);
 export const checkpoints = signal<CheckpointSummary[]>([]);
 export const reviewing = signal<Reviewing | undefined>(undefined);
+/** In a room: changes were made since anyone last downloaded the map. */
+export const undownloaded = signal(false);
 export const roomTextures = signal<Array<[string, { hash: string; ext: string; bytes: number; by: string; at: number }]>>([]);
 export const isAdmin = signal(false);
 /** Objects outside the soft map bounds (shown in Issues). */

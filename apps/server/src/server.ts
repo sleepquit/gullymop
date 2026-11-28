@@ -511,6 +511,15 @@ export async function startServer(config: ServerConfig): Promise<RunningServer> 
       return sendJson(res, 200, { items: room.meta.recentlyDeleted ?? [] });
     }
 
+    const downloaded = /^\/api\/rooms\/([A-Za-z0-9]+)\/downloaded$/.exec(path);
+    if (downloaded && method === "POST") {
+      const room = manager.get(downloaded[1]!);
+      if (!room) throw new RoomError(404, "That room does not exist (it may have expired).");
+      ticketFor(req, room.meta.id);
+      manager.markDownloaded(room);
+      return sendJson(res, 200, { ok: true });
+    }
+
     const chatDel = /^\/api\/rooms\/([A-Za-z0-9]+)\/chat\/([0-9a-f-]{36})$/.exec(path);
     if (chatDel && method === "DELETE") {
       const room = manager.get(chatDel[1]!);

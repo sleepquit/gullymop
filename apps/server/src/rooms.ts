@@ -90,6 +90,9 @@ export interface RoomMeta {
   full?: boolean;
   /** What was deleted lately, newest last (see deletions.ts). */
   recentlyDeleted?: DeletedItem[];
+  /** Last change to the map by someone, and the last time someone downloaded it. */
+  editedAt?: number;
+  downloadedAt?: number;
   /** Display name behind each Yjs client id ("c" + id) that edited the map, oldest first. */
   authors?: Record<string, string>;
 }
@@ -176,6 +179,8 @@ export interface RoomSummary {
   publicMap: { license: string; author: string } | null;
   /** The map reached the size limit: nobody can edit. */
   full: boolean;
+  /** Someone changed the map since anyone last downloaded it. */
+  undownloaded: boolean;
 }
 
 export class RoomError extends Error {
@@ -449,6 +454,7 @@ export class RoomManager {
     doc.on("update", (_update: Uint8Array, origin: unknown) => {
       if (origin === "load") return;
       room.meta.lastActivity = Date.now();
+      if (origin && typeof origin === "object" && room.conns.has(origin as WebSocket)) room.meta.editedAt = room.meta.lastActivity;
       this.scheduleSave(room);
     });
   }
@@ -595,6 +601,7 @@ export class RoomManager {
       lastActivity: meta.lastActivity,
       pinned: meta.pinned,
       full: meta.full === true,
+      undownloaded: (meta.editedAt ?? 0) > (meta.downloadedAt ?? 0),
       publicMap: meta.publicMap ? { license: meta.publicMap.license, author: meta.publicMap.author } : null,
       expiresAt: meta.pinned ? null : meta.lastActivity + this.config.idleDays * 86_400_000,
     };
@@ -846,6 +853,12 @@ export class RoomManager {
   setPinned(room: Room, pinned: boolean): void {
     room.meta.pinned = pinned;
     this.saveNow(room);
+  }
+
+  /** Someone downloaded the map: the work so far is safe on their computer. */
+  markDownloaded(room: Room): void {
+    room.meta.downloadedAt = Date.now();
+    this.scheduleSave(room);
   }
 
   touch(room: Room): void {

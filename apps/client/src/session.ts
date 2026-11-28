@@ -254,6 +254,11 @@ export class Session {
     return (await authed<{ checkpoints: CheckpointSummary[] }>("GET", `/api/rooms/${this.roomId}/checkpoints`, this.ticket)).checkpoints;
   }
 
+  /** Tells the server the map was downloaded (so expiry warnings can tell). */
+  async markDownloaded(): Promise<void> {
+    await authed("POST", `/api/rooms/${this.roomId}/downloaded`, this.ticket, {});
+  }
+
   async createCheckpoint(label: string): Promise<CheckpointSummary | null> {
     return (
       await authed<{ checkpoint: CheckpointSummary | null }>("POST", `/api/rooms/${this.roomId}/checkpoints`, this.ticket, { label })

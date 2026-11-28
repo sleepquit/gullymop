@@ -16,6 +16,8 @@ export interface RoomSummary {
   publicMap: { license: string; author: string } | null;
   /** The map reached the size limit: nobody can edit. */
   full?: boolean;
+  /** Someone changed the map since anyone last downloaded it. */
+  undownloaded?: boolean;
 }
 
 export interface JoinResult {

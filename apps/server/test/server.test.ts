@@ -825,6 +825,19 @@ describe("checkpoints", () => {
     expect([...writers.get(light.id)!]).toEqual([peer.doc.clientID]);
   });
 
+  it("knows whether the latest changes were downloaded", async () => {
+    const { room } = await createRoom();
+    const tk = await ticket(room.id);
+    const live = server.manager.get(room.id)!;
+    expect(server.manager.summary(live).undownloaded).toBe(false);
+    const peer = await connected(room.id);
+    setProperty(peer.doc, toMapDoc(peer.doc).entities[1]!.id, "light", "77");
+    await waitFor(() => server.manager.summary(live).undownloaded);
+    expect((await api("POST", `/api/rooms/${room.id}/downloaded`)).status).toBe(401);
+    expect((await api("POST", `/api/rooms/${room.id}/downloaded`, {}, auth(tk))).status).toBe(200);
+    expect(server.manager.summary(live).undownloaded).toBe(false);
+  });
+
   it("needs a ticket for the room; spectators can read but not change", async () => {
     const a = await createRoom();
     const b = await createRoom();
