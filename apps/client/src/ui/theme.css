@@ -1434,3 +1434,17 @@ select.field {
 .badge-pill.tag {
   font-family: var(--mono, monospace);
 }
+
+/* Face tab: the settings scroll inside their part; the texture browser gets the rest. */
+.dock-body > .face-settings {
+  flex-shrink: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.face-settings > * {
+  flex-shrink: 0;
+}

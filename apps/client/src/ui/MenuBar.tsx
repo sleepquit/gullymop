@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MENUS, action, keysFor, type MenuItem } from "../app/actions";
 import * as S from "../app/store";
 import { formatChord } from "../keymap";
@@ -56,8 +56,31 @@ export function MenuBar(): JSX.Element {
 
 function Menu(props: { items: MenuItem[]; close: () => void }): JSX.Element {
   const [sub, setSub] = useState<number | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  // Keep the menu on screen: a menu at the right edge (Help) opens leftwards, a
+  // submenu that would run off the right flips to the left, and a long one scrolls.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.transform = "";
+    const r = el.getBoundingClientRect();
+    const nested = el.parentElement?.closest(".menu") !== null;
+    if (r.right > window.innerWidth - 4) {
+      if (nested) {
+        el.style.left = "auto";
+        el.style.right = "100%";
+      } else el.style.transform = `translateX(${-(r.right - window.innerWidth + 4)}px)`;
+    }
+    // Only a menu taller than the window scrolls (scrolling would clip its submenus).
+    const box = el.getBoundingClientRect();
+    const room = Math.max(120, window.innerHeight - box.top - 8);
+    if (box.height > room) {
+      el.style.maxHeight = `${room}px`;
+      el.style.overflowY = "auto";
+    }
+  }, []);
   return (
-    <div class="menu" role="menu">
+    <div class="menu" role="menu" ref={ref}>
       {props.items.map((item, i) => {
         if (item === "-") return <div class="menu-sep" role="separator" key={`sep${i}`} />;
         if (typeof item !== "string") {
