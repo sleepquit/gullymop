@@ -107,6 +107,9 @@ function LayoutPage(): JSX.Element {
         <Check checked={S.showInfo.value} onChange={(v) => setPref(S.showInfo, "showInfo", v)}>
           Show the info panel (chat, console, issues)
         </Check>
+        <Check checked={S.chatInViews.value} onChange={(v) => setPref(S.chatInViews, "chatInViews", v)}>
+          Show new chat messages over the views for a few seconds
+        </Check>
         <label class="check">
           <input type="radio" name="infopos" checked={S.infoPos.value === "bottom"} onChange={() => setInfoPos("bottom")} />
           Info panel below the views (TrenchBroom)

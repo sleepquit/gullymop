@@ -1,6 +1,7 @@
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { ui } from "../app/actions";
+import { showInfoTab, ui } from "../app/actions";
+import { colorFor } from "../session";
 import { backToLobby, dropEntries, loadDemo, viewer } from "../app/controller";
 import { createPointEntity } from "../app/edit";
 import { installMapInput } from "../app/input";
@@ -113,6 +114,15 @@ export function ViewArea(): JSX.Element {
         ))}
       </div>
       {!hasMap ? <EmptyView /> : null}
+      {S.chatToasts.value.length ? (
+        <div class="chat-toasts" aria-live="polite">
+          {S.chatToasts.value.map((t) => (
+            <div key={t.id} class="chat-toast" onClick={() => showInfoTab("chat")} title="Open the chat">
+              <b style={{ color: colorFor(t.clientId) }}>{t.name}</b> {t.text}
+            </div>
+          ))}
+        </div>
+      ) : null}
       {dragging ? <div class="drop-overlay">Drop a .map, a game folder or textures to load them</div> : null}
     </div>
   );

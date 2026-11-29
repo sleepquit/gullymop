@@ -10,6 +10,8 @@ import { Dialog } from "./widgets";
 import { reportRoom } from "../api";
 import * as C from "../app/controller";
 import { basename } from "../vfs";
+import { classIsSolid, collidersFor, solidByDefault } from "../app/walk";
+import { flattenEntityDef, getProperty } from "@gullymop/mapcore";
 
 const MOUSE: Array<[string, string]> = [
   ["Select", "Left click (Ctrl adds or removes; click empty space to deselect)"],
@@ -137,6 +139,7 @@ export function Dialogs(): JSX.Element | null {
   const close = (): void => {
     S.dialog.value = null;
   };
+  if (d === "walk") return <WalkSettings close={close} />;
   if (d === "shortcuts") {
     const inMenus = new Set(MENUS.flatMap((m) => flatten(m.items)));
     const mapControls = [...ACTIONS.values()].filter((a) => !inMenus.has(a.id) && keysFor(a).length);
@@ -348,6 +351,109 @@ function DropOfferDialog(): JSX.Element | null {
           </div>
         </>
       ) : null}
+    </Dialog>
+  );
+}
+
+/**
+ * View › Walk Settings: which brushes are solid while walking, for you only.
+ * Entity classes in this map can be switched on or off; group name rules
+ * (regular expressions, first match wins) override the class.
+ */
+function WalkSettings(props: { close: () => void }): JSX.Element {
+  const doc = S.currentDoc.value;
+  const counts = new Map<string, number>();
+  const groups: string[] = [];
+  for (const e of doc?.entities ?? []) {
+    const n = e.primitives.filter((p) => p.kind === "brush").length;
+    const isGroup = getProperty(e, "_tb_type") === "_tb_group";
+    if (isGroup) groups.push(getProperty(e, "_tb_name") ?? "");
+    if (!n || getProperty(e, "_tb_type") === "_tb_layer") continue;
+    const cls = isGroup ? "func_group" : (getProperty(e, "classname") ?? "");
+    counts.set(cls, (counts.get(cls) ?? 0) + n);
+  }
+  const classes = [...counts.keys()].sort((a, b) => (a === "worldspawn" ? -1 : b === "worldspawn" ? 1 : a.localeCompare(b)));
+  const rules = S.walkGroupRules.value;
+  const setRules = (next: Array<{ pattern: string; collide: boolean }>): void => {
+    S.walkGroupRules.value = next;
+    S.persist("walkGroupRules", next);
+  };
+  const setClass = (cls: string, solid: boolean | undefined): void => {
+    const next = { ...S.walkClassRules.value };
+    if (solid === undefined) delete next[cls];
+    else next[cls] = solid;
+    S.walkClassRules.value = next;
+    S.persist("walkClassRules", next);
+  };
+  const matches = (pattern: string): number | null => {
+    try {
+      const re = new RegExp(pattern, "i");
+      return groups.filter((g) => re.test(g)).length;
+    } catch {
+      return null;
+    }
+  };
+  const passable = doc ? collidersFor(doc, rules, S.hiddenLayers.value).passable : 0;
+  const defs = S.entityDefs.value;
+  return (
+    <Dialog title="Walk Settings" onClose={props.close} width={560} buttons={<button type="button" class="btn" onClick={props.close}>Close</button>}>
+      <p class="hint">
+        Which brushes stop you in Walk Mode (Alt+W). These settings are yours only and stay in this browser. Right now {passable} brush
+        {passable === 1 ? " is" : "es are"} not solid; hidden layers never are.
+      </p>
+      <div class="group stack">
+        <span class="group-title">Entity classes in this map</span>
+        {classes.map((cls) => {
+          const own = S.walkClassRules.value[cls];
+          const def = defs ? flattenEntityDef(defs, cls) : undefined;
+          const usual = solidByDefault(cls, def?.description);
+          return (
+            <label class="check" key={cls}>
+              <input type="checkbox" checked={classIsSolid(cls)} onChange={(e) => setClass(cls, (e.currentTarget as HTMLInputElement).checked)} />
+              {cls} <span class="sub">({counts.get(cls)} brush{counts.get(cls) === 1 ? "" : "es"})</span>
+              {own !== undefined && own !== usual ? (
+                <button type="button" class="btn small" style={{ marginLeft: "6px" }} onClick={() => setClass(cls, undefined)} title={`Usually ${usual ? "solid" : "not solid"}`}>
+                  Reset
+                </button>
+              ) : null}
+            </label>
+          );
+        })}
+      </div>
+      <div class="group stack">
+        <span class="group-title">Group rules (first match wins, over the class)</span>
+        {rules.map((r, i) => {
+          const n = matches(r.pattern);
+          return (
+            <div class="row" key={i}>
+              <input
+                class="field mono"
+                style={{ flex: 1 }}
+                value={r.pattern}
+                placeholder="-nocol$"
+                aria-label="Group name pattern"
+                onInput={(e) => setRules(rules.map((x, j) => (j === i ? { ...x, pattern: (e.currentTarget as HTMLInputElement).value } : x)))}
+              />
+              <select class="field" value={r.collide ? "1" : "0"} onChange={(e) => setRules(rules.map((x, j) => (j === i ? { ...x, collide: (e.currentTarget as HTMLSelectElement).value === "1" } : x)))}>
+                <option value="0">not solid</option>
+                <option value="1">solid</option>
+              </select>
+              <span class="sub" style={{ minWidth: "6em" }}>
+                {n === null ? "bad pattern" : `${n} group${n === 1 ? "" : "s"}`}
+              </span>
+              <button type="button" class="btn small" aria-label="Remove rule" onClick={() => setRules(rules.filter((_, j) => j !== i))}>
+                ✕
+              </button>
+            </div>
+          );
+        })}
+        <div class="row">
+          <button type="button" class="btn small" onClick={() => setRules([...rules, { pattern: "", collide: false }])}>
+            Add rule
+          </button>
+          <span class="hint">Patterns are regular expressions on group names, case ignored: <code>-nocol$</code>, <code>testfloor</code>.</span>
+        </div>
+      </div>
     </Dialog>
   );
 }

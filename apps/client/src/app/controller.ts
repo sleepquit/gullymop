@@ -671,8 +671,22 @@ export async function joinRoomById(id: string, password: string | undefined, spe
     joined.onChatRemoved = (id: string) => {
       S.chat.value = S.chat.value.filter((m) => m.id !== id);
     };
+    const joinedAt = Date.now();
     joined.onChat = (fresh: ChatMessage[]) => {
       S.chat.value = [...S.chat.value, ...fresh].slice(-200);
+      // Over the views too, unless the chat is already in sight: new messages from others only.
+      const chatVisible = S.showInfo.value && S.infoTab.value === "chat";
+      if (S.chatInViews.value && !chatVisible) {
+        const show = fresh.filter((m) => m.clientId !== joined.user.clientId && m.at >= joinedAt - 2000);
+        if (show.length) {
+          S.chatToasts.value = [...S.chatToasts.value, ...show.map((m) => ({ id: m.id, name: m.name, text: m.text, clientId: m.clientId }))].slice(-5);
+          for (const m of show) {
+            setTimeout(() => {
+              S.chatToasts.value = S.chatToasts.value.filter((t) => t.id !== m.id);
+            }, 9000);
+          }
+        }
+      }
       if (S.infoTab.value !== "chat" || !S.showInfo.value) S.unreadChat.value += fresh.length;
     };
     joined.onTextures = syncRemoteTextures;

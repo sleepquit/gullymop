@@ -1,4 +1,5 @@
 import { matches, parseChord, type Chord } from "../keymap";
+import * as W from "./walk";
 import { claimForKeys } from "./claims";
 import { CYCLES, GRID_SIZES, type LayoutCount, type PaneKind } from "../views";
 import * as C from "./controller";
@@ -207,7 +208,9 @@ const list: Action[] = [
       checked: () => S.layout.value === n,
     }),
   ),
-  { id: "view.cycle", label: "Cycle Map View", keys: ["Space"], run: () => cycleView() },
+  { id: "view.cycle", label: "Cycle Map View", keys: ["Space"], run: () => (S.walking.value ? undefined : cycleView()) },
+  { id: "view.walk", label: "Walk Mode", keys: ["Alt+W"], run: () => W.toggleWalk(), checked: () => S.walking.value, enabled: () => S.currentDoc.value !== undefined, hint: "Walk the map in the 3D view, with gravity and collision" },
+  { id: "view.walkSettings", label: "Walk Settings…", run: () => (S.dialog.value = "walk"), enabled: () => S.currentDoc.value !== undefined },
   {
     id: "view.maximize",
     label: "Maximize Current View",
@@ -249,7 +252,7 @@ const list: Action[] = [
   { id: "tool.edge", label: "Edge Tool", keys: ["E"], run: () => T.toggleTool("edge"), enabled: editing, checked: () => S.tool.value === "edge" },
   { id: "tool.face", label: "Face Tool", keys: ["F"], run: () => T.toggleTool("face"), enabled: editing, checked: () => S.tool.value === "face" },
   { id: "tool.rotate", label: "Rotate Tool", keys: ["R"], run: () => T.toggleTool("rotate"), enabled: editing, checked: () => S.tool.value === "rotate", hint: "Drag in a 2D view to turn about the center; drag the center to move it" },
-  { id: "tool.scale", label: "Scale Tool", keys: ["T"], run: () => T.toggleTool("scale"), enabled: editing, checked: () => S.tool.value === "scale", hint: "Drag the box handles in a 2D view" },
+  { id: "tool.scale", label: "Scale Tool", keys: ["T"], run: () => T.toggleTool("scale"), enabled: editing, checked: () => S.tool.value === "scale", hint: "Drag the box handles: in 3D a side handle scales along its axis, an edge or corner handle in the plane facing you" },
   { id: "tool.shear", label: "Shear Tool", keys: ["G"], run: () => T.toggleTool("shear"), enabled: editing, checked: () => S.tool.value === "shear", hint: "Drag the middle of a box edge in a 2D view" },
   { id: "tool.sweep", label: "Sweep Tool", keys: ["Y"], run: () => T.toggleTool("sweep"), enabled: editing, checked: () => S.tool.value === "sweep", hint: "Shift + click faces first; drag or use the arrow keys to place the yellow cap, Enter fills the gap" },
   { id: "tool.deactivate", label: "Deactivate Current Tool", keys: ["Shift+Esc"], run: () => T.setTool(null), enabled: () => S.tool.value !== null },
@@ -288,6 +291,10 @@ const list: Action[] = [
   { id: "room.textures", label: "Upload Room Textures…", run: () => ui.uploadTextures(), enabled: () => inRoom() && editing() },
   { id: "room.panel", label: "Show Room Inspector", run: () => showTab("room"), enabled: inRoom },
   { id: "room.chat", label: "Show Chat", run: () => showInfoTab("chat"), enabled: inRoom },
+  { id: "view.mapText", label: "Show Map Text", keys: ["Ctrl+Shift+F"], run: () => {
+    showInfoTab("maptext");
+    setTimeout(() => document.getElementById("maptext-find")?.focus(), 50);
+  }, hint: "The map as .map text, read only, with find" },
   { id: "room.leave", label: "Leave Room", run: () => C.backToLobby(), enabled: inRoom },
 
   // Help
@@ -412,6 +419,10 @@ export const MENUS: Array<{ title: string; items: MenuItem[] }> = [
       "-",
       "view.toolbar",
       "view.info",
+      "view.mapText",
+      "-",
+      "view.walk",
+      "view.walkSettings",
       "view.inspector",
     ],
   },

@@ -315,6 +315,8 @@ export class MapViewer {
   /** 3D camera orientation (radians). */
   yaw = Math.atan2(0.8, -0.6);
   pitch = -0.45;
+  /** Walk mode: moves the 3D camera instead of flying (returns the new eye position, or null if unchanged). */
+  walk: ((dt: number, keys: ReadonlySet<string>, yaw: number, eye: Vec3) => Vec3 | null) | undefined;
   /** Units per second for W A S D flying. */
   flySpeed = 640;
 
@@ -772,6 +774,15 @@ export class MapViewer {
   }
 
   private fly(dt: number): boolean {
+    if (this.walk) {
+      // Walk mode: keys count only while the 3D view has focus, gravity always.
+      const p = this.camera3d.position;
+      const next = this.walk(dt, this.focused === "3d" ? this.keys : new Set(), this.yaw, [p.x, p.y, p.z]);
+      if (!next) return false;
+      this.camera3d.position.set(...next);
+      this.camera3d.updateMatrixWorld();
+      return true;
+    }
     if (this.keys.size === 0 || this.focused !== "3d") return false;
     const forward = this.lookDirection();
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 0, 1)).normalize();
@@ -841,6 +852,7 @@ export class MapViewer {
           polygonOffsetFactor: 1,
           polygonOffsetUnits: 1,
         });
+        addFaceGrid(m, this.faceGrid);
         materialFor.set(name, m);
         this.materials.push(m);
         this.disposables.push(m);
@@ -1015,7 +1027,12 @@ export class MapViewer {
     this.invalidate();
     this.gridSize = size;
     this.gridShown = shown;
+    this.faceGrid.uFaceGrid.value = size;
+    this.faceGrid.uFaceGridOn.value = shown ? 1 : 0;
   }
+
+  /** Grid lines drawn on brush faces in the 3D view (shared by every face material). */
+  private faceGrid = { uFaceGrid: { value: 8 }, uFaceGridOn: { value: 1 } };
 
   // ---- picking -------------------------------------------------------------------
 
@@ -1031,6 +1048,13 @@ export class MapViewer {
       this.raycaster.setFromCamera(ndc, this.place2D(kind, r.w, r.h));
     }
     return true;
+  }
+
+  /** The first surface at the middle of the 3D view, if any. */
+  pick3dCenter(): Vec3 | null {
+    const r = this.paneRect("3d");
+    if (!r) return null;
+    return this.pickAll("3d", r.x + r.w / 2, r.y + r.h / 2)[0]?.point ?? null;
   }
 
   /** Everything under a screen position, nearest first, one entry per brush or point entity. */
@@ -1511,4 +1535,35 @@ export class MapViewer {
     this.animateGhosts(1);
     this.render();
   }
+}
+
+/**
+ * Draws the editing grid on brush faces, as TrenchBroom does in its 3D view:
+ * thin world-aligned lines every grid step, faded out where they would get
+ * denser than a few pixels apart.
+ */
+function addFaceGrid(m: THREE.Material, uniforms: { uFaceGrid: { value: number }; uFaceGridOn: { value: number } }): void {
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms["uFaceGrid"] = uniforms.uFaceGrid;
+    shader.uniforms["uFaceGridOn"] = uniforms.uFaceGridOn;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vGridPos;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGridPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vGridPos;\nuniform float uFaceGrid;\nuniform float uFaceGridOn;")
+      .replace(
+        "#include <dithering_fragment>",
+        `#include <dithering_fragment>
+        if (uFaceGridOn > 0.5) {
+          vec3 c = vGridPos / uFaceGrid;
+          vec3 w = fwidth(c);
+          // Distance to the nearest line in pixels, per axis; flat axes (w = 0) give no line.
+          vec3 d = abs(fract(c - 0.5) - 0.5) / max(w, vec3(1e-6));
+          vec3 line = (1.0 - clamp(d, 0.0, 1.0)) * step(vec3(1e-6), w) * (1.0 - clamp(w * 3.0, 0.0, 1.0));
+          float g = max(line.x, max(line.y, line.z));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.92), g * 0.35);
+        }`,
+      );
+  };
+  m.customProgramCacheKey = () => "face-grid";
 }

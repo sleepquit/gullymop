@@ -1474,3 +1474,68 @@ select.field {
 .admin .events li {
   padding: 2px 0;
 }
+
+.maptext {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+.maptext-body {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 16px;
+  background: var(--field, #fff);
+  border: none;
+  box-shadow: var(--sunken-thin);
+  padding: 4px 6px;
+  white-space: pre;
+}
+
+/* New chat messages over the views, fading away (chatInViews). */
+.chat-toasts {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(480px, 60%);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.chat-toast {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 4px 8px;
+  background: rgba(24, 28, 32, 0.72);
+  color: #f2f2ee;
+  font-size: 13px;
+  line-height: 1.35;
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+  animation: chat-toast 9s ease forwards;
+}
+
+@keyframes chat-toast {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  4% {
+    opacity: 1;
+    transform: none;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

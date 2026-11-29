@@ -14,7 +14,7 @@ import type { LayoutCount, PaneKind } from "../views";
 
 export type Mode = "lobby" | "joining" | "local" | "public" | "room";
 export type InspectorTab = "map" | "entity" | "face" | "room";
-export type InfoTab = "chat" | "console" | "issues";
+export type InfoTab = "chat" | "console" | "issues" | "maptext";
 export type Level = "info" | "warn" | "error";
 
 export interface LogEntry {
@@ -159,6 +159,15 @@ export const keyOverrides = signal<Record<string, string[]>>(stored("keys", {}))
 export const infoTab = signal<InfoTab>("console");
 export const showInspector = signal<boolean>(stored("showInspector", true));
 export const showInfo = signal<boolean>(stored("showInfo", true));
+/** View › Walk Mode is on. */
+export const walking = signal(false);
+/** Your own walk collision settings: entity classes switched on or off, and group name rules. */
+export const walkClassRules = signal<Record<string, boolean>>(stored<Record<string, boolean>>("walkClassRules", {}));
+export const walkGroupRules = signal<Array<{ pattern: string; collide: boolean }>>(stored<Array<{ pattern: string; collide: boolean }>>("walkGroupRules", []));
+/** New chat messages also show over the views for a few seconds. */
+export const chatInViews = signal<boolean>(stored("chatInViews", true));
+/** Chat messages shown over the views right now. */
+export const chatToasts = signal<Array<{ id: string; name: string; text: string; clientId: string }>>([]);
 export const showToolbar = signal<boolean>(stored("showToolbar", true));
 export const textureLock = signal<boolean>(true);
 
@@ -242,7 +251,7 @@ export interface ContextMenuItem {
 export const contextMenu = signal<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
 
 /** UI dialogs. */
-export const dialog = signal<null | "shortcuts" | "about" | "preferences" | "replaceTexture" | "report">(null);
+export const dialog = signal<null | "shortcuts" | "about" | "preferences" | "replaceTexture" | "report" | "walk">(null);
 /** Files dropped (or opened) while in a room: what to offer to do with them. */
 export const dropOffer = signal<{
   maps: string[];

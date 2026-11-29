@@ -173,6 +173,37 @@ function brushEdges(b: Brush): Vec3[] {
 }
 
 /** Scale and shear handles: corners and edge middles of the selection box as seen in each 2D view. */
+/** Where along a world axis line (through `through`) the pointer ray passes closest. */
+function rayAxisParam(x: number, y: number, through: Vec3, axis: 0 | 1 | 2): number | null {
+  const ray = viewer.ray("3d", x, y);
+  if (!ray) return null;
+  const v = ray.dir;
+  const w: Vec3 = [through[0] - ray.origin[0], through[1] - ray.origin[1], through[2] - ray.origin[2]];
+  const b = v[axis];
+  const c = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+  const e = v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+  const denom = c - b * b;
+  if (Math.abs(denom) < 1e-6) return null;
+  return (b * e - c * w[axis]) / denom;
+}
+
+/** The world point a 3D scale handle is dragged to. */
+function pointOn3dHandle(h: { handle: Vec3; axis?: 0 | 1 | 2; startS?: number; normal?: 0 | 1 | 2 }, x: number, y: number): Vec3 | null {
+  if (h.axis !== undefined) {
+    const s = rayAxisParam(x, y, h.handle, h.axis);
+    if (s === null) return null;
+    const p: Vec3 = [...h.handle];
+    p[h.axis] = h.handle[h.axis] + (s - (h.startS ?? 0));
+    return p;
+  }
+  const ray = viewer.ray("3d", x, y);
+  const n = h.normal ?? 2;
+  if (!ray || Math.abs(ray.dir[n]) < 1e-6) return null;
+  const t = (h.handle[n] - ray.origin[n]) / ray.dir[n];
+  if (t <= 0) return null;
+  return [ray.origin[0] + ray.dir[0] * t, ray.origin[1] + ray.dir[1] * t, ray.origin[2] + ray.dir[2] * t];
+}
+
 function boxHandles(b: Bounds): Vec3[] {
   const pts: Vec3[] = [];
   for (const i of [0, 1, 2] as const) for (const j of [0, 1, 2] as const) for (const k of [0, 1, 2] as const) {
@@ -239,7 +270,17 @@ export type ToolDrag =
   | { kind: "clip-point"; index: number; pane: PaneKind }
   | { kind: "center"; pane: PaneKind }
   | { kind: "rotate"; pane: PaneKind; source: Sh.TransformSource; center: Vec3; axis: 0 | 1 | 2; startAngle: number; startX: number; applied: number; started: boolean }
-  | { kind: "box"; pane: View2D; source: Sh.TransformSource; from: Bounds; sides: Array<{ axis: 0 | 1 | 2; max: boolean }>; shear: { axis: 0 | 1 | 2; by: 0 | 1 | 2; anchor: number; edgeAt: number } | null; started: boolean };
+  | {
+      kind: "box";
+      pane: View2D | "3d";
+      source: Sh.TransformSource;
+      from: Bounds;
+      sides: Array<{ axis: 0 | 1 | 2; max: boolean }>;
+      shear: { axis: 0 | 1 | 2; by: 0 | 1 | 2; anchor: number; edgeAt: number } | null;
+      started: boolean;
+      /** 3D: the grabbed handle moves along one axis (a side handle) or in a plane (edges and corners). */
+      in3d?: { handle: Vec3; axis?: 0 | 1 | 2; startS?: number; normal?: 0 | 1 | 2 };
+    };
 
 function viewPlaneNormal(pane: PaneKind): Vec3 {
   const n: Vec3 = [0, 0, 0];
@@ -341,6 +382,33 @@ function toolPress(pane: PaneRect, e: PointerEvent): ToolDrag | "handled" | null
     return { kind: "rotate", pane: pane.kind, source: Sh.currentSource(), center: c, axis, startAngle: start, startX: x, applied: 0, started: false };
   }
 
+  if (t === "scale" && pane.kind === "3d") {
+    // In 3D a side handle moves along its axis; an edge or corner handle moves in the
+    // plane facing the camera most (that axis stays as it is).
+    const b = selectionBounds();
+    if (!b) return null;
+    const hs = boxHandles(b);
+    const i = nearestScreen("3d", x, y, hs);
+    if (i < 0) return null;
+    const h = hs[i]!;
+    let sides: Array<{ axis: 0 | 1 | 2; max: boolean }> = [];
+    for (const ax of [0, 1, 2] as const) {
+      if (Math.abs(h[ax] - b.max[ax]) < 1e-6) sides.push({ axis: ax, max: true });
+      else if (Math.abs(h[ax] - b.min[ax]) < 1e-6) sides.push({ axis: ax, max: false });
+    }
+    if (sides.length === 0) return null;
+    if (sides.length === 1) {
+      const axis = sides[0]!.axis;
+      const s = rayAxisParam(x, y, h, axis);
+      if (s === null) return "handled";
+      return { kind: "box", pane: "3d", source: Sh.currentSource(), from: b, sides, shear: null, started: false, in3d: { handle: h, axis, startS: s } };
+    }
+    const ray = viewer.ray("3d", x, y);
+    if (!ray) return "handled";
+    const normal = sides.reduce((best, sd) => (Math.abs(ray.dir[sd.axis]) > Math.abs(ray.dir[best]) ? sd.axis : best), sides[0]!.axis);
+    sides = sides.filter((sd) => sd.axis !== normal);
+    return { kind: "box", pane: "3d", source: Sh.currentSource(), from: b, sides, shear: null, started: false, in3d: { handle: h, normal } };
+  }
   if ((t === "scale" || t === "shear") && pane.kind !== "3d") {
     const b = selectionBounds();
     if (!b) return null;
@@ -481,7 +549,7 @@ export function toolPointerMove(d: ToolDrag, e: PointerEvent): void {
       break;
     }
     case "box": {
-      const p = viewer.worldAt2D(d.pane, x, y);
+      const p = d.in3d ? pointOn3dHandle(d.in3d, x, y) : d.pane !== "3d" ? viewer.worldAt2D(d.pane, x, y) : null;
       if (!p) return;
       if (d.shear) {
         const { axis, by, anchor, edgeAt } = d.shear;

@@ -158,7 +158,10 @@ volume. Esc cancels a drag, then the tool, then the selection.
     in is refused.
   - **Rotate (R):** drag in a 2D view (15° steps, Shift 1°) about the center
     handle, which you can drag; or set an angle and axis in the info bar.
-  - **Scale (T)** and **Shear (G):** drag the box handles in a 2D view.
+  - **Scale (T):** drag the box handles. In a 2D view, as in TrenchBroom; in
+    3D a side handle scales along its axis and an edge or corner handle in
+    the plane that faces you most. **Shear (G):** drag the middle of a box
+    edge in a 2D view.
   - **Sweep (Y):** Shift + click faces, then place the yellow destination cap
     by dragging in any view (Alt: up/down in 3D) or with the arrow and page
     keys; the 90° turn keys turn it 15°. The info bar sets segments, path (arc,
@@ -248,9 +251,30 @@ marker and name in the 2D views; their selections are outlined in their color
   *Share view* and *Share selection* post buttons that take others to your 3D
   view or select what you had selected. *Mute* next to a person hides their
   messages just for you; the room's owner (and admins) can delete a message
-  for everyone with the × that appears on hover.
+  for everyone with the × that appears on hover. New messages also show over
+  the views for a few seconds while the Chat tab is out of sight (File ›
+  Preferences turns that off).
 - **Export:** *Download .map* saves the current map. Rooms are temporary, so do
   this often.
+
+**Map text.** View › Show Map Text (Ctrl+Shift+F) opens the map as `.map`
+text (what *Download .map* gives) in the info panel, read only, with find
+(Enter for the next match, Shift+Enter for the previous). *Select* picks the
+brush or entity at the text cursor; *Show selection* scrolls to the selected
+one. To change the text itself, download the map, edit it, drop it back and
+choose *Replace this room's map*.
+
+**Walk mode.** View › Walk Mode (Alt+W) walks the map from the 3D camera,
+Quake style: W A S D, Space to jump, Shift to run, stairs up to 18 units,
+a 32 × 32 × 56 player. It starts below the camera if there is ground there,
+else at the `info_player_start`. Every brush is solid except entities that are
+not by convention (`trigger_*`, `*illusionary*`, or an FGD description that
+says "not solid"); View › Walk Settings switches classes on or off and adds
+group name rules (regular expressions, first match wins, e.g. `-nocol$` not
+solid, `testfloor` solid). These settings are yours only.
+
+**Grid.** With *Show Grid* on, the grid is also drawn on brush faces in the 3D
+view, fading where it would get too dense.
 
 ### Textures
 
